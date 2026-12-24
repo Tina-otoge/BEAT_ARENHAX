@@ -46,9 +46,8 @@ custom song with any of the other instruments will load a default chart instead.
 
 ## Screenshots
 
-The custom song wheel, when enabled, by default, it only displays songs in
-front of view. This is way more comfortable to use than having to look in all
-directions.
+The custom song wheel, when enabled, only display songs in front of you. This
+is way more comfortable to use than having to look in all directions.
 
 You can configure how many columns you want, the distance between you and the
 wheel, and the scale.
@@ -278,9 +277,8 @@ difficulty.
 
 ### Launch options for testing and screenshots
 
-These flags of `beatarena.exe` open a scene without touching anything in VR.
-They only affect that launch: nothing is written to the ini, the player's
-options or the scores.
+Bunch of CLI flags added by the mod to make it easier to test during
+development.
 
 | Flag | Effect |
 | --- | --- |
@@ -297,7 +295,7 @@ options or the scores.
 | `--screenshot-at <seconds,...>` | When: song time, or time since the lobby state opened. Default 5 |
 | `--quit-after-screenshot` | Closes the game after the last screenshot |
 | `--volume <0 to 1>` | Scales all game audio |
-| `--do-not-focus-window` | Opens the window behind the others |
+| `--do-not-focus-window` | Opens the window behind the others, requires BeatArenhax.Preloader plugin |
 
 Example:
 
@@ -342,8 +340,7 @@ DrumMania's, loading videos, custom avatars, a 3rd person camera and cinematic
 effects for the PC window, pedals support...
 
 These completely outgrew my initial understanding of the codebase and are
-effectively "vibecoded". This is v2.0.0+.
-
+effectively "vibecoded". This only concerns v2.0.0 and +.
 
 ## License
 
