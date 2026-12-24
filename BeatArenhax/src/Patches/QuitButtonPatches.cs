@@ -1,16 +1,12 @@
 using System;
 using HarmonyLib;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
-using UnityEngine;
 
 namespace BeatArenhax
 {
     internal static class QuitButtonPatches
     {
-        private const int QuitIndex = (int)HomeSystemMenu.Menu.Max;
-        private static HomeSystemMenu _owner;
-        private static UIListView _menu;
+        private static readonly SystemMenuItem Item = new("Quit Game", "quit", maxPrecedingExtras: 0);
         private static HomeSystemMenu _confirming;
 
         internal static void Apply(Harmony h)
@@ -24,74 +20,23 @@ namespace BeatArenhax
             Patches.Patch(h, typeof(QuitButtonPatches), typeof(HomeSystemMenu), "BackTitle", nameof(BackTitle_Pre));
         }
 
+        // Runs before ModSettingsMenuPatches.Start_Pre (Priority.Last), so Quit Game takes the first extra index.
         private static void Start_Pre(HomeSystemMenu __instance)
         {
-            _owner = null;
-            _menu = null;
             _confirming = null;
-            try
-            {
-                Il2CppStringArray titles = __instance.MENU_TITLE_LABELS;
-                if (titles == null || titles.Length != QuitIndex)
-                    throw new InvalidOperationException("Unexpected system menu items.");
-                Il2CppStringArray expanded = new(QuitIndex + 1);
-                for (int i = 0; i < QuitIndex; i++) expanded[i] = titles[i];
-                expanded[QuitIndex] = "";
-                __instance.MENU_TITLE_LABELS = expanded;
-                _owner = __instance;
-            }
-            catch (Exception e) { Plugin.L.LogError("Adding the quit menu item failed: " + e); }
+            Item.Append(__instance);
         }
 
-        private static void Start_Post(HomeSystemMenu __instance)
-        {
-            if (!IsOwner(__instance)) return;
-            _menu = __instance.m_SystemMenuView;
-            if (_menu != null && _menu.m_btnObj != null) SetLabel(_menu);
-        }
+        private static void Start_Post(HomeSystemMenu __instance) => Item.StartPost(__instance);
 
-        private static void MakeList_Post(UIListView __instance)
-        {
-            if (_menu != null && _menu.Pointer == __instance.Pointer) SetLabel(__instance);
-        }
+        private static void MakeList_Post(UIListView __instance) => Item.MakeListPost(__instance);
 
-        private static void SetLabel(UIListView menu)
-        {
-            try
-            {
-                if (menu.m_menuString == null || menu.m_menuString.Count <= QuitIndex
-                    || menu.m_menuString[QuitIndex] != "" || menu.m_btnObj == null
-                    || menu.m_btnObj.Count <= QuitIndex)
-                    throw new InvalidOperationException("Unexpected system menu list.");
-                GameObject button = menu.m_btnObj[QuitIndex];
-                Transform label = button != null ? button.transform.Find("Txt") : null;
-                Bvr.TamamoText localizer = label != null ? label.GetComponent<Bvr.TamamoText>() : null;
-                TextMeshProUGUI text = label != null ? label.GetComponent<TextMeshProUGUI>() : null;
-                if (localizer == null || text == null) throw new InvalidOperationException("Quit button label is missing.");
-                localizer.StopAllCoroutines();
-                localizer.m_langID = "";
-                localizer.enabled = false;
-                text.SetText("Quit Game");
-                Plugin.L.LogInfo("Added Quit Game to the lobby system menu.");
-            }
-            catch (Exception e)
-            {
-                Plugin.L.LogError("Setting the quit menu label failed: " + e);
-                if (menu.m_isBtnsDisplay != null && menu.m_isBtnsDisplay.Length > QuitIndex)
-                    menu.SetButtonDisplay(QuitIndex, false);
-            }
-        }
-
-        private static void Open_Pre(HomeSystemMenu __instance)
-        {
-            if (!IsOwner(__instance)) return;
-            __instance.m_SystemMenuView.SetButtonActive(QuitIndex, true);
-        }
+        private static void Open_Pre(HomeSystemMenu __instance) => Item.OpenPre(__instance);
 
         private static bool SelectItem_Pre(HomeSystemMenu __instance, ref int index, out bool __state)
         {
             __state = false;
-            if (index != QuitIndex || !IsOwner(__instance)) return true;
+            if (index != Item.Index || !Item.IsOwner(__instance)) return true;
             UIAlertView dialog = __instance.m_backToTitle;
             if (dialog == null || !dialog.IsReady || dialog.m_messageText == null
                 || dialog.m_alertButtons == null || dialog.m_alertButtons.Count < 2)
@@ -104,9 +49,6 @@ namespace BeatArenhax
             index = (int)HomeSystemMenu.Menu.Title;
             return true;
         }
-
-        private static bool IsOwner(HomeSystemMenu menu) =>
-            _owner != null && menu != null && _owner.Pointer == menu.Pointer;
 
         private static void SelectItem_Post(HomeSystemMenu __instance, bool __state)
         {

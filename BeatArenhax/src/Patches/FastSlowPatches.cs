@@ -27,10 +27,7 @@ namespace BeatArenhax
             internal float Started;
         }
 
-        internal static void Apply(Harmony h)
-        {
-            Patches.Patch(h, typeof(FastSlowPatches), typeof(HitEffect), nameof(HitEffect.OnJudged), null, nameof(OnJudged_Post));
-        }
+        internal static void Apply(Harmony h) => Patches.Patch(h, typeof(FastSlowPatches), typeof(HitEffect), nameof(HitEffect.OnJudged), null, nameof(OnJudged_Post));
 
         private static void OnJudged_Post(HitEffect __instance, SequencePlayer.Note note)
         {
@@ -44,7 +41,7 @@ namespace BeatArenhax
                 DrumPlayer player = __instance.GetComponent<DrumPlayer>();
                 if (player == null || player.m_seqPlayer == null || player.m_seqPlayer.m_forceAutoPlay) return;
                 if (!VirtualScreenLayout.ShowFeedback(note.Key, note.IsAutoNote, note.IsBackTrack, Patches.CurrentDrumSong() != null)) return;
-                Label label = Labels.Find(item => item.Player == player && item.Root != null);
+                Label label = FindLabel(player);
                 if (label == null)
                 {
                     label = CreateLabel(player);
@@ -58,7 +55,30 @@ namespace BeatArenhax
                 PositionLabel(label);
                 label.Root.SetActive(true);
             }
-            catch (Exception e) { Plugin.L.LogError("Drum FAST/SLOW feedback: " + e); }
+            catch (Exception e) { ErrorLog.Once("Drum FAST/SLOW feedback", e); }
+        }
+
+        // A label whose drums or tracked eye were destroyed is rebuilt on the next hit.
+        private static bool IsBroken(Label label) =>
+            label.Root == null || label.GreenDrum == null || label.RedDrum == null || label.Eye == null;
+
+        private static void DestroyAt(int index)
+        {
+            Label label = Labels[index];
+            if (label.Root != null) UnityEngine.Object.Destroy(label.Root);
+            Labels.RemoveAt(index);
+        }
+
+        private static Label FindLabel(DrumPlayer player)
+        {
+            for (int i = Labels.Count - 1; i >= 0; i--)
+            {
+                Label label = Labels[i];
+                if (label.Player != player) continue;
+                if (!IsBroken(label)) return label;
+                DestroyAt(i);
+            }
+            return null;
         }
 
         private static Label CreateLabel(DrumPlayer player)
@@ -72,10 +92,7 @@ namespace BeatArenhax
             Renderer redDrum = red != null ? red.GetComponent<Renderer>() : null;
             if (greenDrum == null || redDrum == null)
                 throw new InvalidOperationException("Central drum renderers are unavailable.");
-            GameObject avatar = GameObject.FindWithTag("Player");
-            Transform eye = avatar != null
-                ? avatar.transform.Find("OVRCameraRig/TrackingSpace/CameraEyeRoot/CenterEyeAnchor")
-                : null;
+            Transform eye = UnityUi.FindCenterEye();
             if (eye == null) throw new InvalidOperationException("Tracked center-eye camera is unavailable.");
             if (_font == null) _font = Resources.GetBuiltinResource<Font>("Arial.ttf");
             if (_font == null) throw new InvalidOperationException("Built-in Arial font is unavailable.");
@@ -105,8 +122,12 @@ namespace BeatArenhax
                 outline.useGraphicAlpha = true;
                 return new Label
                 {
-                    Player = player, GreenDrum = greenDrum, RedDrum = redDrum,
-                    Eye = eye, Root = root, Text = text,
+                    Player = player,
+                    GreenDrum = greenDrum,
+                    RedDrum = redDrum,
+                    Eye = eye,
+                    Root = root,
+                    Text = text,
                 };
             }
             catch
@@ -121,15 +142,14 @@ namespace BeatArenhax
             for (int i = Labels.Count - 1; i >= 0; i--)
             {
                 Label label = Labels[i];
-                if (label.Player == null || label.Root == null)
+                if (label.Player == null || IsBroken(label))
                 {
-                    if (label.Root != null) UnityEngine.Object.Destroy(label.Root);
-                    Labels.RemoveAt(i);
+                    DestroyAt(i);
                     continue;
                 }
                 if (!label.Root.activeSelf) continue;
                 float age = Time.time - label.Started;
-                if (age >= Lifetime || label.GreenDrum == null || label.RedDrum == null || label.Eye == null)
+                if (age >= Lifetime)
                 {
                     label.Root.SetActive(false);
                     continue;
@@ -144,7 +164,7 @@ namespace BeatArenhax
                 catch (Exception e)
                 {
                     label.Root.SetActive(false);
-                    Plugin.L.LogError("Updating drum FAST/SLOW feedback: " + e);
+                    ErrorLog.Once("Updating drum FAST/SLOW feedback", e);
                 }
             }
         }

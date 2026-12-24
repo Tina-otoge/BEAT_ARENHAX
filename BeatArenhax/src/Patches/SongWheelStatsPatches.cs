@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using BeatArenhax.CustomSongs;
-using BeatArenhax.DTX;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -39,13 +38,13 @@ namespace BeatArenhax
                 WheelPlates.Clear();
                 InitializedPlates.Clear();
                 for (int i = 0; i < __instance.m_musicPlateList.Count; i++)
-                    WheelPlates.Add(__instance.m_musicPlateList[i].Pointer);
+                    _ = WheelPlates.Add(__instance.m_musicPlateList[i].Pointer);
                 RefreshRecords();
             }
             catch (Exception e) { Plugin.L.LogError("Preparing song wheel stats failed: " + e); }
         }
 
-        private static void Open_Post(MusicSelect __instance, bool __result)
+        private static void Open_Post(bool __result)
         {
             if (!__result) return;
             try
@@ -74,7 +73,7 @@ namespace BeatArenhax
             if (manager == null || manager.m_musicRecordTable == null || manager.m_musicRecordTable.m_musicRecords == null)
                 throw new InvalidOperationException("The saved score table is unavailable.");
             Records.Clear();
-            var records = manager.m_musicRecordTable.m_musicRecords;
+            Il2CppSystem.Collections.Generic.List<MusicRecord> records = manager.m_musicRecordTable.m_musicRecords;
             for (int i = 0; i < records.Count; i++)
             {
                 MusicRecord record = records[i];
@@ -133,7 +132,7 @@ namespace BeatArenhax
             if (info == null) throw new InvalidOperationException("Song metadata is missing: " + plate.MusicID);
             PlayerSlot slot = PlayerInfoManager.GetInstance().CurrentPlayerSlot;
             PlayType playType = info.GetPlayType(slot);
-            Records.TryGetValue(plate.MusicID, out MusicRecord record);
+            _ = Records.TryGetValue(plate.MusicID, out MusicRecord record);
             CustomSong song = Patches.SongById(plate.MusicID);
             string content;
             bool customDrum = song != null && playType == PlayType.Drum;
@@ -170,7 +169,7 @@ namespace BeatArenhax
                 throw new InvalidOperationException("Song wheel stats text has no usable preferred width.");
             RectTransform backgroundRect = text.transform.parent.GetComponent<RectTransform>();
             if (backgroundRect == null) throw new InvalidOperationException("Song wheel stats background is missing.");
-            backgroundRect.sizeDelta = new Vector2(preferred.x + 2f * StatsHorizontalPadding, customDrum ? StatsHeight * 2f : StatsHeight);
+            backgroundRect.sizeDelta = new Vector2(preferred.x + (2f * StatsHorizontalPadding), customDrum ? StatsHeight * 2f : StatsHeight);
             text.enableAutoSizing = true;
             text.SetText(content);
         }
@@ -184,7 +183,7 @@ namespace BeatArenhax
             string grade = "--";
             if (musicRecord != null && musicRecord.m_records != null)
             {
-                var records = musicRecord.m_records;
+                Il2CppSystem.Collections.Generic.List<Record> records = musicRecord.m_records;
                 for (int i = 0; i < records.Count; i++)
                 {
                     Record record = records[i];

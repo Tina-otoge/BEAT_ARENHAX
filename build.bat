@@ -34,29 +34,30 @@ for %%F in (coreclr.dll clrjit.dll System.Private.CoreLib.dll) do (
         echo Extract the complete Windows x64 IL2CPP BepInEx distribution into the game directory.
         exit /b 1
     )
-    for %%F in (Assembly-CSharp.dll assembly-hash.txt) do (
-        if not exist "%GAME_DIR%\BepInEx\interop\%%F" (
-            echo Required generated interop file missing: BepInEx\interop\%%F
-            echo Launch the game on Windows and wait for BepInEx chainloader startup to complete before packaging.
-            exit /b 1
-        )
+)
+for %%F in (Assembly-CSharp.dll assembly-hash.txt) do (
+    if not exist "%GAME_DIR%\BepInEx\interop\%%F" (
+        echo Required generated interop file missing: BepInEx\interop\%%F
+        echo Launch the game on Windows and wait for BepInEx chainloader startup to complete before packaging.
+        exit /b 1
     )
 )
 
 set "BUILD_DIR=%~dp0BeatArenhax\bin\Release\net6.0"
-for %%F in (BeatArenhax.dll NAudio.Core.dll NAudio.Wasapi.dll NVorbis.dll NLayer.dll) do (
+set "PRELOADER=%~dp0BeatArenhax.Preloader\bin\Release\net6.0\BeatArenhax.Preloader.dll"
+for %%F in (BeatArenhax.dll NAudio.Core.dll NAudio.Wasapi.dll NVorbis.dll NLayer.dll Microsoft.Extensions.Configuration.Ini.dll) do (
     if not exist "%BUILD_DIR%\%%F" (
         echo Required build output missing: %%F
         exit /b 1
     )
-    if not exist "%BUILD_DIR%\Microsoft.Extensions.Configuration.Ini.dll" (
-        echo Required build output missing: Microsoft.Extensions.Configuration.Ini.dll
-        exit /b 1
-    )
+)
+if not exist "%PRELOADER%" (
+    echo Required build output missing: BeatArenhax.Preloader.dll
+    exit /b 1
 )
 
 set "STAGE_DIR=%TEMP%\beatarenhax-package-%RANDOM%-%RANDOM%"
-mkdir "%STAGE_DIR%\BepInEx\core" "%STAGE_DIR%\BepInEx\unity-libs" "%STAGE_DIR%\BepInEx\plugins\BeatArenhax" >nul
+mkdir "%STAGE_DIR%\BepInEx\core" "%STAGE_DIR%\BepInEx\unity-libs" "%STAGE_DIR%\BepInEx\plugins\BeatArenhax" "%STAGE_DIR%\BepInEx\patchers\BeatArenhax" >nul
 if errorlevel 1 goto package_failed
 
 copy /y "%GAME_DIR%\winhttp.dll" "%STAGE_DIR%\" >nul
@@ -81,6 +82,8 @@ for %%F in (BeatArenhax.dll NAudio.Core.dll NAudio.Wasapi.dll NVorbis.dll NLayer
     copy /y "%BUILD_DIR%\%%F" "%STAGE_DIR%\BepInEx\plugins\BeatArenhax\" >nul
     if errorlevel 1 goto package_failed
 )
+copy /y "%PRELOADER%" "%STAGE_DIR%\BepInEx\patchers\BeatArenhax\" >nul
+if errorlevel 1 goto package_failed
 for %%F in ("%BUILD_DIR%\Microsoft.Extensions.*.dll") do (
     if exist "%%~fF" (
         copy /y "%%~fF" "%STAGE_DIR%\BepInEx\plugins\BeatArenhax\" >nul

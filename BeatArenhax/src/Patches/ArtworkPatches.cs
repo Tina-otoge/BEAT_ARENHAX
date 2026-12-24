@@ -39,10 +39,8 @@ namespace BeatArenhax
                 Image component = image != null ? image.GetComponent<Image>() : null;
                 if (component != null) component.sprite = sprite;
             }
-            catch (Exception e)
-            {
-                Plugin.L.LogWarning("Result artwork: " + e.Message);
-            }
+            // Runs every frame on the result screen.
+            catch (Exception e) { ErrorLog.Once("Result artwork", e); }
         }
 
         // UiPlayerInfoView.SetUiScore reads info.ArtworkName right before GetMusicArtworkSprite(name).
@@ -62,7 +60,7 @@ namespace BeatArenhax
                 Sprite sprite = SongSelectPatches.LoadSprite(song, __result);
                 if (sprite != null) __result = sprite;
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Player info artwork", e); }
         }
     }
 }

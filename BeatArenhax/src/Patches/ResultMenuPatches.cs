@@ -6,17 +6,14 @@ namespace BeatArenhax
 {
     internal static class ResultMenuPatches
     {
-        private const float OffsetX = 0.6f;
-        private const float OffsetY = -0.05f;
+        private const float OffsetX = 0.35f;
+        private const float OffsetY = -0.12f;
         private const float OffsetZ = 0f;
         private const float RotationX = 0f;
-        private const float RotationY = 25f;
+        private const float RotationY = 35f;
         private const float RotationZ = 0f;
 
-        internal static void Apply(Harmony h)
-        {
-            Patches.Patch(h, typeof(ResultMenuPatches), typeof(ResultMenu), "Start", nameof(Start_Pre));
-        }
+        internal static void Apply(Harmony h) => Patches.Patch(h, typeof(ResultMenuPatches), typeof(ResultMenu), "Start", nameof(Start_Pre));
 
         private static void Start_Pre(ResultMenu __instance)
         {
@@ -25,7 +22,7 @@ namespace BeatArenhax
             {
                 // Position the host once, before the animated menu and replay-save window are created.
                 Transform root = __instance.transform;
-                root.position += root.right * OffsetX + root.up * OffsetY + root.forward * OffsetZ;
+                root.position += (root.right * OffsetX) + (root.up * OffsetY) + (root.forward * OffsetZ);
                 root.rotation *= Quaternion.Euler(RotationX, RotationY, RotationZ);
                 Plugin.L.LogInfo($"Result menu offset ({OffsetX}, {OffsetY}, {OffsetZ}) m, rotation ({RotationX}, {RotationY}, {RotationZ}) degrees");
             }

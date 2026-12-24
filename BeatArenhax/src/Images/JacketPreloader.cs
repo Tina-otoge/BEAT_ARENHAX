@@ -46,6 +46,7 @@ namespace BeatArenhax.Images
                 }
                 catch (Exception e) { Plugin.L.LogWarning("Jacket preloading failed: " + e.Message); }
             });
+
         // Decoded pixels (removed from the preloader), or null when Unity's decoder has to be used.
         internal static Pixels Take(CustomSong song)
         {
@@ -67,12 +68,9 @@ namespace BeatArenhax.Images
 
         internal static Pixels DecodePixels(byte[] file)
         {
+            // PngDecoder already returns the bottom row first.
             byte[] rgba = PngDecoder.Decode(file, out int width, out int height);
-            if (rgba == null) return null;
-            int stride = width * 4;
-            byte[] flipped = new byte[rgba.Length];
-            for (int y = 0; y < height; y++) Buffer.BlockCopy(rgba, y * stride, flipped, (height - 1 - y) * stride, stride);
-            return new Pixels { Width = width, Height = height, Rgba = flipped };
+            return rgba == null ? null : new Pixels { Width = width, Height = height, Rgba = rgba };
         }
     }
 }

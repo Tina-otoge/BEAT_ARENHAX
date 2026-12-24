@@ -65,19 +65,19 @@ namespace BeatArenhax.CustomSongs
         public const float TileSize = 100f;
         public const float Gap = 8f;
         public const float Pitch = TileSize + Gap;
-        public const float Width = Columns * Pitch - Gap;
-        public const float Height = 4 * Pitch + TileSize * 0.5f;
+        public const float Width = (Columns * Pitch) - Gap;
+        public const float Height = (4 * Pitch) + (TileSize * 0.5f);
         public const float DragThreshold = 20f;
 
         public static float MaxScroll(int count) =>
-            Math.Max(0f, ((count + Columns - 1) / Columns) * Pitch - Gap - Height);
+            Math.Max(0f, ((count + Columns - 1) / Columns * Pitch) - Gap - Height);
 
         public static int Hit(float x, float y, float scroll, int count)
         {
             if (x < 0f || x >= Width || y < 0f || y >= Height) return -1;
             y += scroll;
             int column = (int)(x / Pitch), row = (int)(y / Pitch);
-            int index = row * Columns + column;
+            int index = (row * Columns) + column;
             return x % Pitch < TileSize && y % Pitch < TileSize && index < count ? index : -1;
         }
     }
@@ -86,26 +86,25 @@ namespace BeatArenhax.CustomSongs
     {
         private int _tile = -1;
         private float _x, _y, _scroll;
-        private bool _dragged;
-        public bool Dragged => _dragged;
+        public bool Dragged { get; private set; }
 
         public bool Start(float x, float y, float scroll, int count)
         {
             _tile = FolderGrid.Hit(x, y, scroll, count);
-            _x = x; _y = y; _scroll = scroll; _dragged = false;
+            _x = x; _y = y; _scroll = scroll; Dragged = false;
             return _tile >= 0;
         }
 
         public float Move(float x, float y, int count)
         {
             float dx = x - _x, dy = y - _y;
-            if (dx * dx + dy * dy >= FolderGrid.DragThreshold * FolderGrid.DragThreshold) _dragged = true;
-            return _dragged ? Math.Clamp(_scroll - dy, 0f, FolderGrid.MaxScroll(count)) : _scroll;
+            if ((dx * dx) + (dy * dy) >= FolderGrid.DragThreshold * FolderGrid.DragThreshold) Dragged = true;
+            return Dragged ? Math.Clamp(_scroll - dy, 0f, FolderGrid.MaxScroll(count)) : _scroll;
         }
 
         public int Release()
         {
-            int result = _dragged ? -1 : _tile;
+            int result = Dragged ? -1 : _tile;
             _tile = -1;
             return result;
         }

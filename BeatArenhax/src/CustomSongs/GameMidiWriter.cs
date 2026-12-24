@@ -8,6 +8,11 @@ namespace BeatArenhax.CustomSongs
 {
     internal static class GameMidiWriter
     {
+        /// <summary>Longest note-on to note-off span for a lane note (just under a quarter note at 480 TPQ).</summary>
+        private const int MaxNoteLengthTicks = 119;
+        /// <summary>Delay after the end tick before the "sys" track's controller 60 reset.</summary>
+        private const int SystemEndMarkerDelayTicks = 431;
+
         public static byte[] Write(ChartTimeline timeline, List<ChartNote> notes, Dictionary<int, int> wavToNote, int endTick)
         {
             List<byte[]> tracks = [];
@@ -49,7 +54,7 @@ namespace BeatArenhax.CustomSongs
                 {
                     ChartNote note = laneNotes[i];
                     int midiNote = wavToNote[note.WavId];
-                    int length = 119;
+                    int length = MaxNoteLengthTicks;
                     if (i + 1 < laneNotes.Count) length = Math.Min(length, laneNotes[i + 1].Tick - note.Tick - 1);
                     if (length < 1) length = 1;
                     events.Add((note.Tick, 1, new byte[] { 0x90, (byte)midiNote, 127 }));
@@ -66,7 +71,7 @@ namespace BeatArenhax.CustomSongs
             system.Raw(0, [0xB0, 7, 90]);
             system.Raw(0, [0xB0, 54, 127]);
             system.Raw(endTick, [0xB0, 54, 0]);
-            system.Raw(endTick + 431, [0xB0, 60, 0]);
+            system.Raw(endTick + SystemEndMarkerDelayTicks, [0xB0, 60, 0]);
             system.Raw(endTick + ChartConverter.Tpq, [0xFF, 0x2F, 0x00]);
             tracks.Add(system.ToArray());
 

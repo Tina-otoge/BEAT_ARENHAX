@@ -21,12 +21,6 @@ namespace BeatArenhax.DTX
         public int Pan;          // -100..100
     }
 
-    public sealed class DtxDirective
-    {
-        public string Key;
-        public string Value;
-    }
-
     /// <summary>Parsed DTX (DTXMania) chart for drums, audio and stage videos.</summary>
     public sealed class DtxChart
     {
@@ -53,7 +47,6 @@ namespace BeatArenhax.DTX
         public readonly Dictionary<int, double> StopDefs = [];
         public readonly Dictionary<int, double> MeasureLength = [];
         public readonly Dictionary<string, string> VisualAssets = new(StringComparer.OrdinalIgnoreCase);
-        public readonly List<DtxDirective> Directives = [];
         public readonly List<DtxChip> Chips = [];
         public readonly List<string> Warnings = [];
         public int MaxMeasure;
@@ -77,6 +70,9 @@ namespace BeatArenhax.DTX
             catch { return Encoding.Default.GetString(bytes); }
         }
 
+        /// <summary>Non-empty lines of a DTX or def file. Some use CR alone as the line ending.</summary>
+        public static string[] ReadLines(string path) => ReadText(path).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+
         private static bool LooksLikeUtf8(byte[] b)
         {
             bool anyMulti = false;
@@ -84,7 +80,8 @@ namespace BeatArenhax.DTX
             {
                 byte c = b[i];
                 if (c < 0x80) continue;
-                int n = c is >= 0xF0 and < 0xF8 ? 3 : c >= 0xE0 ? 2 : c is >= 0xC2 and < 0xE0 ? 1 : -1;
+                // Lead bytes: C2-DF start 2-byte, E0-EF 3-byte and F0-F7 4-byte sequences; 80-C1 and F8-FF never start one.
+                int n = c >= 0xF8 ? -1 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : -1;
                 if (n < 0 || i + n >= b.Length) return false;
                 for (int k = 1; k <= n; k++) if ((b[i + k] & 0xC0) != 0x80) return false;
                 i += n; anyMulti = true;
@@ -138,13 +135,11 @@ namespace BeatArenhax.DTX
         public static DtxChart Load(string path, bool headerOnly = false, Random random = null)
         {
             DtxChart chart = new() { FilePath = path, Directory = Path.GetDirectoryName(path) };
-            string text = ReadText(path);
-            string[] lines = text.Split('\n');
             DtxConditionals conditionals = new();
             Random randomSource = random ?? (headerOnly ? new Random(1) : Random.Shared);
-            foreach (string rawLine in lines)
+            foreach (string rawLine in ReadLines(path))
             {
-                string line = rawLine.Trim().TrimEnd('\r');
+                string line = rawLine.Trim();
                 if (line.Length < 2 || line[0] != '#') continue;
 
                 int sep = -1;
@@ -155,7 +150,6 @@ namespace BeatArenhax.DTX
                 }
                 string key = (sep < 0 ? line[1..] : line[1..sep]).ToUpperInvariant();
                 string value = sep < 0 ? "" : line[(sep + 1)..].Trim().TrimStart(':').Trim();
-                chart.Directives.Add(new DtxDirective { Key = key, Value = value });
                 if (conditionals.Handle(key, value, randomSource, chart.Warnings)) continue;
                 if (!conditionals.Active) continue;
 

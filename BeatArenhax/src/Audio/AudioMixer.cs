@@ -39,7 +39,7 @@ namespace BeatArenhax.Audio
         private long _rendered;
         private long _songPos;
         private bool _clockSongActive;
-        private int _songGeneration;
+        private bool _frozen; // paused: SongTimeMs returns the time captured by PauseSong
 
         public int SampleRate { get; }
         public WaveFormat WaveFormat { get; }
@@ -48,6 +48,11 @@ namespace BeatArenhax.Audio
         public float OneShotVolume = 1f;
         public int OffsetMs;
         public string Error;
+        /// <summary>Receives errors from the audio thread; called on that thread.</summary>
+        public Action<string> Log;
+
+        private const int MaxLoggedCommandErrors = 10;
+        private int _commandErrors;
 
         public AudioMixer(int latencyMs)
         {
@@ -103,7 +108,8 @@ namespace BeatArenhax.Audio
 
         public void StartSong(List<SongEvent> events, float volume)
         {
-            lock (_clockLock) { _songPos = 0; _clockSongActive = true; _songGeneration++; }
+            // A pause left over from the previous song (pause -> quit) would otherwise freeze the new song's clock.
+            lock (_clockLock) { _songPos = 0; _clockSongActive = true; _frozen = false; }
             _cmds.Enqueue(() =>
             {
                 _voiceRenderer.RemoveSongVoices();
@@ -118,10 +124,11 @@ namespace BeatArenhax.Audio
 
         public void StopSong()
         {
-            lock (_clockLock) { _clockSongActive = false; }
+            lock (_clockLock) { _clockSongActive = false; _frozen = false; }
             _cmds.Enqueue(() =>
             {
                 _songPlaying = false;
+                _songPaused = false;
                 _events = null;
                 _voiceRenderer.FadeSongVoices(30f);
             });
@@ -136,31 +143,7 @@ namespace BeatArenhax.Audio
 
         public void ResumeSong() => _cmds.Enqueue(() => { _songPaused = false; lock (_clockLock) _frozen = false; });
 
-        private bool _frozen;
-
-        public void SetSongVolume(float v) => _cmds.Enqueue(() => _songVolume = v);
-
-        public void SeekSong(double ms)
-        {
-            long target = Math.Max(0, (long)(ms * SampleRate / 1000.0));
-            _cmds.Enqueue(() =>
-            {
-                if (_events == null) return;
-                _voiceRenderer.RemoveSongVoices();
-                lock (_clockLock) _songPos = target;
-                _nextEvent = 0;
-                while (_nextEvent < _events.Count && _events[_nextEvent].Frame <= target)
-                {
-                    SongEvent e = _events[_nextEvent++];
-                    long offset = target - e.Frame;
-                    if (offset >= e.Buffer.Frames) continue;
-                    _voiceRenderer.Add(e.Buffer, e.GainL, e.GainR, e.PolyKey, isSong: true, position: (int)offset);
-                }
-            });
-        }
-
         public bool SongActive { get { lock (_clockLock) return _clockSongActive; } }
-        public int SongGeneration { get { lock (_clockLock) return _songGeneration; } }
 
         /// <summary>Song position that is currently audible, in ms.</summary>
         public double SongTimeMs
@@ -182,12 +165,12 @@ namespace BeatArenhax.Audio
         }
 
         public void PlayPreview(AudioBuffer buf, float volume) => _cmds.Enqueue(() =>
-                                                                           {
-                                                                               _voiceRenderer.FadePreviewVoices(200f);
-                                                                               if (buf == null || buf.Frames == 0) return;
-                                                                               _voiceRenderer.Add(buf, volume, volume, -1, loop: true, isPreview: true,
-                                                                                   fade: 0f, fadeStep: 1f / (SampleRate * 0.3f));
-                                                                           });
+        {
+            _voiceRenderer.FadePreviewVoices(200f);
+            if (buf == null || buf.Frames == 0) return;
+            _voiceRenderer.Add(buf, volume, volume, -1, loop: true, isPreview: true,
+                fade: 0f, fadeStep: 1f / (SampleRate * 0.3f));
+        });
 
         public void StopPreview() => _cmds.Enqueue(() => _voiceRenderer.FadePreviewVoices(200f));
 
@@ -203,11 +186,24 @@ namespace BeatArenhax.Audio
             catch { return -1; }
         }
 
+        private void LogCommandError(Exception e)
+        {
+            int errors = ++_commandErrors;
+            if (errors > MaxLoggedCommandErrors) return;
+            try
+            {
+                Log?.Invoke("Audio command failed: " + e
+                    + (errors == MaxLoggedCommandErrors ? " (further audio command errors are not logged)" : ""));
+            }
+            catch { }
+        }
+
         public int Read(float[] buffer, int offset, int count)
         {
             while (_cmds.TryDequeue(out Action c))
             {
-                try { c(); } catch { }
+                try { c(); }
+                catch (Exception e) { LogCommandError(e); }
             }
             int frames = count / _outChannels;
             if (_mix.Length < frames * 2) _mix = new float[frames * 2];

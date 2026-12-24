@@ -75,7 +75,7 @@ namespace BeatArenhax.Audio
 
         internal bool TryRead(out int note, out double ageMs)
         {
-            if (_notes.TryDequeue(out var hit))
+            if (_notes.TryDequeue(out (int note, long time) hit))
             {
                 note = hit.note;
                 ageMs = (Stopwatch.GetTimestamp() - hit.time) * 1000.0 / Stopwatch.Frequency;

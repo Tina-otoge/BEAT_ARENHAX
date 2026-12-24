@@ -4,12 +4,20 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <NoWarn>$(NoWarn);EnableGenerateDocumentationFile</NoWarn>
     <RollForward>Major</RollForward>
+    <PluginSource>..\BeatArenhax\src\</PluginSource>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\BeatArenhax\src\**\*.cs"
-      Exclude="..\BeatArenhax\src\Patches\**\*.cs;..\BeatArenhax\src\Images\**\*.cs;..\BeatArenhax\src\Plugin.cs" />
-    <Compile Include="..\BeatArenhax\src\Patches\Colors.cs" />
+    <!-- Everything that does not depend on Unity or the game. -->
+    <Compile Include="$(PluginSource)**\*.cs"
+      Exclude="$(PluginSource)Plugin.cs;$(PluginSource)DebugCommands.cs;$(PluginSource)LaunchVolume.cs;$(PluginSource)Demo\**;$(PluginSource)Util\ErrorLog.cs;$(PluginSource)Util\UnityUi.cs;$(PluginSource)Patches\**;$(PluginSource)Images\**;$(PluginSource)CustomAvatars\**" />
+    <!-- The parts without Unity types of the folders excluded above. -->
+    <Compile Include="$(PluginSource)Patches\Colors.cs;$(PluginSource)Images\PngDecoder.cs" />
+    <Compile Include="$(PluginSource)CustomAvatars\Avatar*.cs" Exclude="$(PluginSource)CustomAvatars\AvatarArmSolver.cs" />
+    <Compile Include="$(PluginSource)CustomAvatars\Fbx*.cs;$(PluginSource)CustomAvatars\GltfDocument.cs;$(PluginSource)CustomAvatars\HumanoidMap.cs;$(PluginSource)CustomAvatars\TgaDecoder.cs" />
+    <Compile Include="$(PluginSource)CustomAvatars\CustomAvatarModel.cs;$(PluginSource)CustomAvatars\CustomAvatarThumbnailCache.cs;$(PluginSource)CustomAvatars\CustomAvatarThumbnailQueue.cs" />
     <PackageReference Include="NAudio.Core" Version="2.2.1" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NVorbis" Version="0.10.5" />

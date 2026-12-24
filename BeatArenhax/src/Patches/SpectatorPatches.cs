@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-using BeatArenhax.CustomSongs;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -12,11 +9,12 @@ using UnityEngine.XR;
 
 namespace BeatArenhax
 {
-    internal static class SpectatorPatches
+    internal static partial class SpectatorPatches
     {
         private const float CameraDistance = 1.5f;
         private const float CameraHeight = 1.5f;
         private const float LobbyCameraHeight = CameraHeight - 0.2f;
+        private const float StandInFieldOfView = 75f;
         private const float CameraPitch = SpectatorCameraControl.DefaultPitch;
 
         private static Camera _camera;
@@ -52,18 +50,13 @@ namespace BeatArenhax
         private static float _nextEyeFind;
         private static float _nextPlayerFind;
         private static float _nextInfo;
-        private static string _banner = "";
-        private static string _stats = "";
-        private static GUIStyle _bannerStyle;
-        private static GUIStyle _statsStyle;
-        private static bool _drawFailed;
-        private static IntPtr _titleWindow;
-        private static string _lastWindowTitle;
-        private static bool _titleErrorLogged;
+        private static int _playerHeadLayer = -1;
 
-        internal static void Apply()
+        internal static void Apply(Harmony h)
         {
-            Plugin.L.LogInfo($"Spectator: Camera={Plugin.Settings.SpectatorCamera}, SongInfo={Plugin.Settings.SpectatorSongInfo}, CustomTitle={Plugin.Settings.SpectatorCustomTitle}");
+            Plugin.L.LogInfo($"Spectator: Camera={Plugin.Settings.SpectatorCamera}, Overlay={Plugin.Settings.SpectatorOverlay}, CustomTitle={Plugin.Settings.SpectatorCustomTitle}");
+            if (Plugin.Settings.SpectatorOverlay)
+                Patches.Patch(h, typeof(SpectatorPatches), typeof(SequencePlayer), "onJudged", null, nameof(OnJudged_Post));
             if (Plugin.Settings.SpectatorCinematicGameplay)
             {
                 RenderPipelineManager.beginCameraRendering += BeginNpcView;
@@ -78,6 +71,16 @@ namespace BeatArenhax
             ResetScene();
         }
 
+        /// <summary>Whether the desktop window is drawn by its own camera instead of mirroring the headset.</summary>
+        internal static bool NeedsCamera =>
+            Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Settings.SpectatorCinematicGameplay
+            || Plugin.Launch.CameraPose != null || Plugin.Launch.PlayerPose != null;
+
+        /// <summary>--player-pose starts the game without VR, so the spectator camera draws the headset's view instead of mirroring it.</summary>
+        internal static bool ShowsHeadsetView =>
+            Plugin.Launch.PlayerPose != null && Plugin.Launch.CameraPose == null
+            && Plugin.Settings.SpectatorCamera == SpectatorCamera.VR && Director.Shot == CinematicShot.Standard;
+
         internal static bool IsSpectatorCamera(Camera camera) => _camera != null && camera == _camera;
 
         internal static void ResetScene()
@@ -88,8 +91,7 @@ namespace BeatArenhax
             _ownsDeviceView = false;
             _eye = null;
             _player = null;
-            _banner = "";
-            _stats = "";
+            ClearInfo();
             _nextEyeFind = 0;
             _nextPlayerFind = 0;
             _nextInfo = 0;
@@ -108,9 +110,7 @@ namespace BeatArenhax
 
         internal static void Update()
         {
-            if (Plugin.Settings.SpectatorCamera == SpectatorCamera.VR
-                && !Plugin.Settings.SpectatorCinematicGameplay
-                && !Plugin.Settings.SpectatorSongInfo && !Plugin.Settings.SpectatorCustomTitle) return;
+            if (!NeedsCamera && !Plugin.Settings.SpectatorOverlay && !Plugin.Settings.SpectatorCustomTitle) return;
             float now = Time.realtimeSinceStartup;
             try
             {
@@ -120,17 +120,17 @@ namespace BeatArenhax
                     _nextEyeFind = now + 0.5f;
                     GameObject avatar = GameObject.FindWithTag("Player");
                     Transform eye = avatar != null
-                        ? avatar.transform.Find("OVRCameraRig/TrackingSpace/CameraEyeRoot/CenterEyeAnchor") : null;
+                        ? avatar.transform.Find(UnityUi.CenterEyePath) : null;
                     AvatarInitialize initialize = avatar != null ? avatar.GetComponent<AvatarInitialize>() : null;
                     if (eye != null && (initialize == null || initialize.IsInitialized))
                     {
                         _eye = eye;
-                        if (Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Settings.SpectatorCinematicGameplay) CreateCamera(avatar);
+                        if (NeedsCamera) CreateCamera(avatar);
                     }
                 }
                 if (_player == null && now >= _nextPlayerFind
                     && (Plugin.Settings.SpectatorCinematicGameplay
-                        || Plugin.Settings.SpectatorSongInfo || Plugin.Settings.SpectatorCustomTitle))
+                        || Plugin.Settings.SpectatorOverlay || Plugin.Settings.SpectatorCustomTitle))
                 {
                     _nextPlayerFind = now + 0.5f;
                     _player = UnityEngine.Object.FindObjectOfType<Bvr.Player>();
@@ -145,12 +145,12 @@ namespace BeatArenhax
                     _camera.aspect = (float)Math.Max(1, Screen.width) / Math.Max(1, Screen.height);
                     bool renderCamera = UpdateCamera(now);
                     _camera.enabled = renderCamera;
-                    XRSettings.showDeviceView = renderCamera ? false : _savedDeviceView;
+                    XRSettings.showDeviceView = !renderCamera && _savedDeviceView;
                 }
-                if ((Plugin.Settings.SpectatorSongInfo || Plugin.Settings.SpectatorCustomTitle) && now >= _nextInfo)
+                if ((Plugin.Settings.SpectatorOverlay || Plugin.Settings.SpectatorCustomTitle) && now >= _nextInfo)
                 {
                     _nextInfo = now + 0.1f;
-                    UpdateInfo(now);
+                    UpdateInfo();
                 }
             }
             catch (Exception e)
@@ -161,7 +161,11 @@ namespace BeatArenhax
                 _nextInfo = now + 5f;
                 Plugin.L.LogError("Spectator update failed: " + e);
             }
-            UpdateWindowTitle();
+            if (Plugin.Settings.SpectatorCustomTitle && now >= _nextTitle)
+            {
+                _nextTitle = now + 0.1f;
+                UpdateWindowTitle();
+            }
         }
 
         private static void CreateCamera(GameObject avatar)
@@ -170,6 +174,7 @@ namespace BeatArenhax
             if (source == null) throw new InvalidOperationException("Tracked center-eye camera is unavailable.");
             int headLayer = LayerMask.NameToLayer("PlayerHead");
             if (headLayer < 0) throw new InvalidOperationException("PlayerHead layer is unavailable.");
+            _playerHeadLayer = headLayer;
             Transform rig = avatar.transform.Find("OVRCameraRig");
             Transform tracking = rig != null ? rig.Find("TrackingSpace") : null;
             if (tracking == null) throw new InvalidOperationException("Player tracking space is unavailable.");
@@ -210,7 +215,7 @@ namespace BeatArenhax
                 _camera.aspect = (float)Math.Max(1, Screen.width) / Math.Max(1, Screen.height);
                 _savedDeviceView = XRSettings.showDeviceView;
                 _ownsDeviceView = true;
-                if (Plugin.Settings.SpectatorCamera != SpectatorCamera.VR
+                if ((Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Launch.PlayerPose != null)
                     && (Screen.width != Plugin.Settings.SpectatorWidth || Screen.height != Plugin.Settings.SpectatorHeight))
                     Screen.SetResolution(Plugin.Settings.SpectatorWidth, Plugin.Settings.SpectatorHeight, Screen.fullScreenMode);
                 root.SetActive(true);
@@ -261,7 +266,7 @@ namespace BeatArenhax
                 Plugin.L.LogDebug($"Spectator cinematic: {Director.Shot}, duration={Director.Duration:F1}s");
             }
             if (Director.Shot == CinematicShot.NpcFirstPerson && _npcView == null && NpcViews.Count > 0)
-                _npcView = NpcViews[System.Random.Shared.Next(NpcViews.Count)];
+                _npcView = NpcViews[Director.NextIndex(NpcViews.Count)];
             Vector3 position = _eye.position + _offset;
             position.y = _height;
             Quaternion rotation = _heading * Quaternion.Euler(CameraPitch, 0f, 0f);
@@ -275,19 +280,28 @@ namespace BeatArenhax
             }
             else
                 _hasPreviousMouse = false;
-            _camera.cullingMask = VirtualScreenPatches.SpectatorMask(_sourceCullingMask | (1 << LayerMask.NameToLayer("PlayerHead")));
+            _camera.cullingMask = VirtualScreenPatches.SpectatorMask(_sourceCullingMask | (1 << _playerHeadLayer));
             _camera.fieldOfView = 60f;
-            if (Director.Shot == CinematicShot.PlayerFirstPerson)
+            if (Plugin.Launch.CameraPose is float[] pose && Director.Shot == CinematicShot.Standard)
+            {
+                Vector3 fromEye = new(pose[0], pose[1], pose[2]);
+                position = _eye.position + (_heading * fromEye);
+                rotation = _heading * Quaternion.Euler(pose[4], pose[3], 0f);
+                _camera.fieldOfView = pose[5];
+                // A camera inside the head must not draw it.
+                if (fromEye.magnitude < 0.3f) _camera.cullingMask = VirtualScreenPatches.SpectatorMask(_sourceCullingMask);
+            }
+            else if (Director.Shot == CinematicShot.PlayerFirstPerson || ShowsHeadsetView)
             {
                 position = _eye.position;
                 rotation = _eye.rotation;
-                if (!HasHeadTracking())
+                if (Plugin.Launch.PlayerPose == null && !HasHeadTracking())
                 {
                     position.y = _height;
                     rotation = _heading * Quaternion.Euler(CameraPitch, 0f, 0f);
                 }
                 _camera.cullingMask = VirtualScreenPatches.SpectatorMask(_sourceCullingMask);
-                _camera.fieldOfView = _sourceFieldOfView;
+                _camera.fieldOfView = Plugin.Launch.PlayerPose != null ? StandInFieldOfView : _sourceFieldOfView;
             }
             else if (Director.Shot == CinematicShot.NpcFirstPerson && _npcView != null && _npcView.Head != null)
             {
@@ -297,7 +311,7 @@ namespace BeatArenhax
                 if (direction.sqrMagnitude > 0.01f)
                 {
                     rotation = Quaternion.LookRotation(direction, Vector3.up);
-                    position = _npcView.Head.position + direction.normalized * 0.3f;
+                    position = _npcView.Head.position + (direction.normalized * 0.3f);
                 }
             }
             else if (Director.Shot is not CinematicShot.Standard and not CinematicShot.NpcFirstPerson)
@@ -324,12 +338,13 @@ namespace BeatArenhax
                 float radians = angle * Mathf.Deg2Rad;
                 Vector3 center = _eye.position;
                 center.y = _height - CameraHeight;
-                position = center + _heading * new Vector3(Mathf.Sin(radians) * distance, height, Mathf.Cos(radians) * distance);
-                Vector3 target = center + Vector3.up * 1.1f;
+                position = center + (_heading * new Vector3(Mathf.Sin(radians) * distance, height, Mathf.Cos(radians) * distance));
+                Vector3 target = center + (Vector3.up * 1.1f);
                 rotation = Quaternion.LookRotation(target - position, Vector3.up);
             }
             _camera.transform.SetPositionAndRotation(position, rotation);
             return Plugin.Settings.SpectatorCamera != SpectatorCamera.VR
+                || Plugin.Launch.CameraPose != null || Plugin.Launch.PlayerPose != null
                 || (playing && Director.Shot != CinematicShot.Standard);
         }
 
@@ -412,7 +427,13 @@ namespace BeatArenhax
         private static void EndNpcRendering(ScriptableRenderContext context, Camera camera)
         {
             if (!IsSpectatorCamera(camera)) return;
-            RestoreNpcRenderers();
+            try { RestoreNpcRenderers(); }
+            catch (Exception e)
+            {
+                NpcHidden.Clear();
+                _npcRenderFailed = true;
+                Plugin.L.LogError("Restoring NPC renderers after spectator rendering failed: " + e);
+            }
         }
 
         private static void RestoreNpcRenderers()
@@ -420,136 +441,6 @@ namespace BeatArenhax
             foreach ((SkinnedMeshRenderer renderer, bool enabled) in NpcHidden)
                 if (renderer != null) renderer.enabled = enabled;
             NpcHidden.Clear();
-        }
-
-        private static void UpdateInfo(float now)
-        {
-            if (_player == null)
-            {
-                _banner = "";
-                _stats = "";
-                return;
-            }
-            if (_player == null || _player.m_seqPlayer == null)
-            {
-                _banner = "";
-                _stats = "";
-                return;
-            }
-            SequencePlayer sequence = _player.m_seqPlayer;
-            PlayerInfoManager playerInfo = PlayerInfoManager.GetInstance();
-            MusicInfo music = playerInfo.CurrentMusicInfo();
-            if (music == null)
-            {
-                _banner = "";
-                _stats = "";
-                return;
-            }
-            CustomSong custom = Patches.SongById(music.Id);
-            bool casual = sequence.Difficulty == Difficulty.Basic;
-            string difficulty = casual ? "BSC" : "ADV";
-            if (custom != null && playerInfo.CurrentPlayType == PlayType.Drum)
-            {
-                CustomSongChart chart = CustomScorePatches.Charts(custom)[CustomScorePatches.SelectedIndex(custom)];
-                difficulty = chart.GetDifficultyTag(!casual);
-            }
-            string folder = custom == null ? "Original songs"
-                : !string.IsNullOrEmpty(custom.DisplayFolderName) ? custom.DisplayFolderName : Path.GetFileName(custom.Folder);
-            _banner = SingleLine($"{custom?.Artist ?? music.ArtistName} - {custom?.Title ?? music.MusicName} [{difficulty}] ({folder})");
-            if (!Plugin.Settings.SpectatorSongInfo)
-            {
-                _stats = "";
-                return;
-            }
-            SequencePlayer.ResultData result = sequence.Result;
-            if (result == null || result.judge == null || result.judge.Length < (int)SequencePlayer.JUDGE_KIND.NUM)
-                throw new InvalidOperationException("Live score counters are unavailable.");
-            _stats = $"MAX COMBO: {result.maxCombo}\n"
-                + $"PF: {result.judge[0]}\nGR: {result.judge[1]}\nGD: {result.judge[2]}\nBD: {result.judge[3]}\nMS: {result.judge[4]}";
-        }
-
-        private static string SingleLine(string text) => text.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
-
-        private static void UpdateWindowTitle()
-        {
-            if (!Plugin.Settings.SpectatorCustomTitle) return;
-            string title = string.IsNullOrEmpty(_banner) ? "BEAT ARENA" : "BEAT ARENA | " + _banner;
-            try
-            {
-                using Process process = Process.GetCurrentProcess();
-                IntPtr window = process.MainWindowHandle;
-                if (window == IntPtr.Zero || (window == _titleWindow && title == _lastWindowTitle)) return;
-                if (!SetWindowText(window, title))
-                {
-                    if (!_titleErrorLogged)
-                        Plugin.L.LogError($"Failed to set spectator window title (Win32 error {Marshal.GetLastWin32Error()}).");
-                    _titleErrorLogged = true;
-                    return;
-                }
-                _titleWindow = window;
-                _lastWindowTitle = title;
-                _titleErrorLogged = false;
-            }
-            catch (Exception e)
-            {
-                if (!_titleErrorLogged) Plugin.L.LogError("Failed to update spectator window title: " + e);
-                _titleErrorLogged = true;
-            }
-        }
-
-        [DllImport("user32.dll", EntryPoint = "SetWindowTextW", CharSet = CharSet.Unicode, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetWindowText(IntPtr window, string title);
-
-        internal static void Draw()
-        {
-            if (_drawFailed || Screen.width <= 0 || Screen.height <= 0 || Event.current.type != UnityEngine.EventType.Repaint) return;
-            try
-            {
-                GUI.depth = -100;
-                if (!Plugin.Settings.SpectatorSongInfo || string.IsNullOrEmpty(_banner)) return;
-                if (_bannerStyle == null)
-                {
-                    _bannerStyle = new GUIStyle { font = GUI.skin.label.font, wordWrap = false, richText = false, alignment = TextAnchor.MiddleCenter };
-                    _bannerStyle.normal.textColor = Color.white;
-                    _statsStyle = new GUIStyle { font = GUI.skin.label.font, wordWrap = false, richText = false, alignment = TextAnchor.UpperLeft };
-                    _statsStyle.normal.textColor = Color.white;
-                }
-                float scale = Mathf.Clamp(Screen.height / 1080f, 0.5f, 2f);
-                int fontSize = Mathf.RoundToInt(22f * scale);
-                _bannerStyle.fontSize = fontSize;
-                _statsStyle.fontSize = fontSize;
-                float margin = 16f * scale;
-                float padding = 12f * scale;
-                GUIContent banner = new(_banner);
-                float availableWidth = Mathf.Max(1f, Screen.width - padding * 2f);
-                // Keep long song metadata on a single line instead of expanding the banner.
-                while (_bannerStyle.CalcSize(banner).x > availableWidth && fontSize > 1)
-                    _bannerStyle.fontSize = --fontSize;
-                float bannerHeight = Mathf.RoundToInt(44f * scale);
-                Rect bannerRect = new(0f, Screen.height - bannerHeight, Screen.width, bannerHeight);
-                GUIContent stats = new(_stats);
-                Vector2 statsSize = _statsStyle.CalcSize(stats);
-                float width = statsSize.x + padding * 2f;
-                float height = statsSize.y + padding * 2f;
-                Rect statsRect = new(Screen.width - margin - width, bannerRect.y - margin - height, width, height);
-                Color previous = GUI.color;
-                try
-                {
-                    GUI.color = new Color(0f, 0f, 0f, 0.75f);
-                    GUI.DrawTexture(bannerRect, Texture2D.whiteTexture);
-                    GUI.DrawTexture(statsRect, Texture2D.whiteTexture);
-                    GUI.color = Color.white;
-                    GUI.Label(new Rect(padding, bannerRect.y, availableWidth, bannerHeight), banner, _bannerStyle);
-                    GUI.Label(new Rect(statsRect.x + padding, statsRect.y + padding, statsSize.x, statsSize.y), stats, _statsStyle);
-                }
-                finally { GUI.color = previous; }
-            }
-            catch (Exception e)
-            {
-                _drawFailed = true;
-                Plugin.L.LogError("Spectator desktop drawing failed: " + e);
-            }
         }
     }
 }

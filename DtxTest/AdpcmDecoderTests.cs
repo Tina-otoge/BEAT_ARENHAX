@@ -13,50 +13,49 @@ internal static class AdpcmDecoderTests
         try
         {
             foreach (int channels in new[] { 1, 2 })
-            foreach (bool fact in new[] { false, true })
-            {
-                byte[] fixture = Fixture(channels, fact);
-                File.WriteAllBytes(path, fixture);
-                short[] first = channels == 1
-                    ? [1000, 2000, 2016, 2000, 2112, 1808]
-                    : [1000, -1000, 2000, -2000, 2016, -2016, 2128, -2144, 2128, -2144, 2128, -2144];
-                short[] last = channels == 1 ? [1000, 2000, 2016, 2000] : [1000, -1000, 2000, -2000, 2016, -2016];
-                float[] expected = first.Concat(last.Take(last.Length - (fact ? channels : 0)))
-                    .Select(value => value / 32768f).ToArray();
-                using AdpcmSampleProvider provider = new(new WaveFileReader(path));
-                float[] actual = new float[expected.Length];
-                int filled = 0;
-                while (filled < actual.Length)
+                foreach (bool fact in new[] { false, true })
                 {
-                    int read = provider.Read(actual, filled, Math.Min(channels * 3, actual.Length - filled));
-                    if (read == 0) throw new InvalidOperationException("ADPCM ended early");
-                    filled += read;
+                    byte[] fixture = Fixture(channels, fact);
+                    File.WriteAllBytes(path, fixture);
+                    short[] first = channels == 1
+                        ? [1000, 2000, 2016, 2000, 2112, 1808]
+                        : [1000, -1000, 2000, -2000, 2016, -2016, 2128, -2144, 2128, -2144, 2128, -2144];
+                    short[] last = channels == 1 ? [1000, 2000, 2016, 2000] : [1000, -1000, 2000, -2000, 2016, -2016];
+                    float[] expected = [.. first.Concat(last.Take(last.Length - (fact ? channels : 0))).Select(value => value / 32768f)];
+                    using AdpcmSampleProvider provider = new(new WaveFileReader(path));
+                    float[] actual = new float[expected.Length];
+                    int filled = 0;
+                    while (filled < actual.Length)
+                    {
+                        int read = provider.Read(actual, filled, Math.Min(channels * 3, actual.Length - filled));
+                        if (read == 0) throw new InvalidOperationException("ADPCM ended early");
+                        filled += read;
+                    }
+                    if (!actual.SequenceEqual(expected) || provider.Read(new float[channels], 0, channels) != 0)
+                        throw new InvalidOperationException("ADPCM sample values, nibble order or partial block failed");
+                    int frames = expected.Length / channels;
+                    if (Math.Abs(AudioDecoderTests.DurationMs(path) - (frames * 1000.0 / 32000)) > 0.0001)
+                        throw new InvalidOperationException("ADPCM duration/fact count failed");
+                    for (int frame = 0; frame <= frames; frame++)
+                    {
+                        provider.Seek(TimeSpan.FromSeconds(frame / 32000.0));
+                        float[] tail = new float[expected.Length - (frame * channels)];
+                        if (provider.Read(tail, 0, tail.Length) != tail.Length
+                            || !tail.SequenceEqual(expected.Skip(frame * channels)))
+                            throw new InvalidOperationException("ADPCM seek failed at " + frame);
+                    }
+                    AudioBuffer native = AudioDecoder.Decode(path, 32000);
+                    if (native.Frames != frames || native.Data[0] != expected[0]
+                        || native.Data[1] != expected[channels == 1 ? 0 : 1])
+                        throw new InvalidOperationException("ADPCM stereo conversion failed");
+                    AudioBuffer slice = AudioDecoder.Decode(path, 32000, 7.0 / 32000, 1.0 / 32000);
+                    if (slice.Frames != 1 || slice.Data[0] != expected[7 * channels])
+                        throw new InvalidOperationException("ADPCM partial decoding failed");
+                    AudioBuffer resampled = AudioDecoder.Decode(path, 48000);
+                    if (resampled.Frames == 0 || !resampled.Data.All(float.IsFinite)
+                        || !resampled.Data.Any(value => value != 0))
+                        throw new InvalidOperationException("ADPCM resampling failed");
                 }
-                if (!actual.SequenceEqual(expected) || provider.Read(new float[channels], 0, channels) != 0)
-                    throw new InvalidOperationException("ADPCM sample values, nibble order or partial block failed");
-                int frames = expected.Length / channels;
-                if (Math.Abs(AudioDecoder.GetDurationMs(path) - frames * 1000.0 / 32000) > 0.0001)
-                    throw new InvalidOperationException("ADPCM duration/fact count failed");
-                for (int frame = 0; frame <= frames; frame++)
-                {
-                    provider.Seek(TimeSpan.FromSeconds(frame / 32000.0));
-                    float[] tail = new float[expected.Length - frame * channels];
-                    if (provider.Read(tail, 0, tail.Length) != tail.Length
-                        || !tail.SequenceEqual(expected.Skip(frame * channels)))
-                        throw new InvalidOperationException("ADPCM seek failed at " + frame);
-                }
-                AudioBuffer native = AudioDecoder.Decode(path, 32000);
-                if (native.Frames != frames || native.Data[0] != expected[0]
-                    || native.Data[1] != expected[channels == 1 ? 0 : 1])
-                    throw new InvalidOperationException("ADPCM stereo conversion failed");
-                AudioBuffer slice = AudioDecoder.Decode(path, 32000, 7.0 / 32000, 1.0 / 32000);
-                if (slice.Frames != 1 || slice.Data[0] != expected[7 * channels])
-                    throw new InvalidOperationException("ADPCM partial decoding failed");
-                AudioBuffer resampled = AudioDecoder.Decode(path, 48000);
-                if (resampled.Frames == 0 || !resampled.Data.All(float.IsFinite)
-                    || !resampled.Data.Any(value => value != 0))
-                    throw new InvalidOperationException("ADPCM resampling failed");
-            }
             byte[] valid = Fixture(1, false);
             int dataStart = 54;
             foreach (int offset in new[] { 22, 32, 34, 38, 40, dataStart, dataStart + 1 })
@@ -95,7 +94,7 @@ internal static class AdpcmDecoderTests
     private static byte[] Fixture(int channels, bool fact)
     {
         int blockBytes = channels == 1 ? 9 : 18;
-        int partialBytes = channels * 7 + 1;
+        int partialBytes = (channels * 7) + 1;
         using MemoryStream stream = new();
         using BinaryWriter writer = new(stream);
         writer.Write("RIFF"u8);

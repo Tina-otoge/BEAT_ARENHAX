@@ -2,13 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.UI;
 
 namespace BeatArenhax
 {
-    internal static class VirtualScreenPatches
+    internal static partial class VirtualScreenPatches
     {
         private static readonly List<(Renderer renderer, bool enabled)> Hidden = [];
         private static readonly HashSet<int> HiddenIds = [];
@@ -18,6 +19,10 @@ namespace BeatArenhax
         private static bool _failed;
         private static bool _spectatorRendering;
         private static float _nextLayerCheck;
+        // Scanning every GameObject is expensive; a conflicting layer user is rare, so check occasionally.
+        private const float LayerCheckInterval = 5f;
+        private static Il2CppReferenceArray<Camera> _cameraBuffer;
+        private static bool _installedRenderPipelineHandlers;
         private static readonly Action<ScriptableRenderContext, Camera> BeginCamera = BeginCameraRendering;
         private static readonly Action<ScriptableRenderContext, Camera> EndCamera = EndCameraRendering;
 
@@ -65,13 +70,14 @@ namespace BeatArenhax
 
         internal static void Apply(Harmony h)
         {
-            if (string.IsNullOrWhiteSpace(Plugin.Settings.VirtualScreen)) return;
+            // The Enable setting is toggleable live from the Mod settings menu, so always
+            // patch and check the current value on each draw instead of at startup.
             Patches.Patch(h, typeof(VirtualScreenPatches), typeof(DrumPlayer), "DrawNotes",
                 nameof(DrawNotes_Pre), nameof(DrawNotes_Post), nameof(DrawNotes_Finalizer));
             Patches.Patch(h, typeof(VirtualScreenPatches), typeof(SequencePlayer), "onJudged",
                 null, nameof(OnJudged_Post));
-            if (!Plugin.Settings.SpectatorShowVirtualScreen
-                && (Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Settings.SpectatorCinematicGameplay))
+            _installedRenderPipelineHandlers = WantsRenderPipelineHandlers();
+            if (_installedRenderPipelineHandlers)
             {
                 RenderPipelineManager.beginCameraRendering += BeginCamera;
                 RenderPipelineManager.endCameraRendering += EndCamera;
@@ -80,15 +86,18 @@ namespace BeatArenhax
 
         internal static void Shutdown()
         {
-            if (!string.IsNullOrWhiteSpace(Plugin.Settings.VirtualScreen)
-                && !Plugin.Settings.SpectatorShowVirtualScreen
-                && (Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Settings.SpectatorCinematicGameplay))
-            {
-                RenderPipelineManager.beginCameraRendering -= BeginCamera;
-                RenderPipelineManager.endCameraRendering -= EndCamera;
-            }
+            _installedRenderPipelineHandlers = false;
+            RenderPipelineManager.beginCameraRendering -= BeginCamera;
+            RenderPipelineManager.endCameraRendering -= EndCamera;
             Reset();
         }
+
+        private static bool WantsRenderPipelineHandlers() =>
+            Plugin.Settings.VirtualScreenEnable
+            && HiddenFromSpectator;
+
+        private static bool HiddenFromSpectator =>
+            !Plugin.Settings.SpectatorShowVirtualScreen && SpectatorPatches.NeedsCamera;
 
         private static void BeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
@@ -132,7 +141,8 @@ namespace BeatArenhax
 
         private static void DrawNotes_Pre()
         {
-            RestoreRenderers();
+            try { RestoreRenderers(); }
+            catch (Exception e) { ErrorLog.Throttled("Restoring native note renderers", e); }
         }
 
         private static void DrawNotes_Post(DrumPlayer __instance)
@@ -142,9 +152,15 @@ namespace BeatArenhax
             {
                 SequencePlayer sequence = __instance.m_seqPlayer;
                 if (sequence == null || !sequence.IsPlaying) return;
+                if (!Plugin.Settings.VirtualScreenEnable)
+                {
+                    if (_screen != null) Reset();
+                    return;
+                }
                 if (_screen == null || _screen.Player != __instance)
                 {
                     Reset();
+                    UpdateRenderPipelineHandlers();
                     _screen = CreateScreen(__instance, sequence);
                     if (_screen.Layer >= 0) ApplyCameraLayers();
                 }
@@ -159,6 +175,23 @@ namespace BeatArenhax
             }
         }
 
+        private static void UpdateRenderPipelineHandlers()
+        {
+            bool wanted = WantsRenderPipelineHandlers();
+            if (wanted == _installedRenderPipelineHandlers) return;
+            if (wanted)
+            {
+                RenderPipelineManager.beginCameraRendering += BeginCamera;
+                RenderPipelineManager.endCameraRendering += EndCamera;
+            }
+            else
+            {
+                RenderPipelineManager.beginCameraRendering -= BeginCamera;
+                RenderPipelineManager.endCameraRendering -= EndCamera;
+            }
+            _installedRenderPipelineHandlers = wanted;
+        }
+
         private static Exception DrawNotes_Finalizer(Exception __exception)
         {
             if (__exception != null) RestoreRenderers();
@@ -167,13 +200,13 @@ namespace BeatArenhax
 
         private static void OnJudged_Post(SequencePlayer __instance, SequencePlayer.Note note)
         {
-            if (_screen == null || note == null
-                || !VirtualScreenLayout.ShowFeedback(note.Key, note.IsAutoNote, note.IsBackTrack, _screen.CustomSong)) return;
-            int column = VirtualScreenLayout.Column(note.Key);
-            int grade = (int)note.JudgeKind;
-            if (column < 0 || grade < 0 || grade > 4) return;
+            if (_screen == null || note == null) return;
             try
             {
+                if (!VirtualScreenLayout.ShowFeedback(note.Key, note.IsAutoNote, note.IsBackTrack, _screen.CustomSong)) return;
+                int column = VirtualScreenLayout.Column(note.Key);
+                int grade = (int)note.JudgeKind;
+                if (column < 0 || grade < 0 || grade > 4) return;
                 if (__instance != _screen.Sequence || !_screen.Sequence.IsPlaying) return;
                 int now = _screen.Sequence.RenderMusicCount;
                 _screen.JudgeGrades[column] = grade;
@@ -191,25 +224,38 @@ namespace BeatArenhax
 
         internal static void Update()
         {
-            if (_screen != null && (_screen.Player == null || _screen.Root == null
-                || _screen.Sequence == null || !_screen.Sequence.IsPlaying))
-                Reset();
-            if (_screen != null && _screen.Layer >= 0)
-                ApplyCameraLayers();
-            if (_screen != null && _screen.Layer >= 0 && Time.realtimeSinceStartup >= _nextLayerCheck)
+            if (_screen == null) return;
+            try
             {
-                _nextLayerCheck = Time.realtimeSinceStartup + 1f;
-                foreach (GameObject obj in Resources.FindObjectsOfTypeAll<GameObject>())
+                if (_screen.Player == null || _screen.Root == null
+                    || _screen.Sequence == null || !_screen.Sequence.IsPlaying)
                 {
-                    if (obj != null && obj.layer == _screen.Layer
-                        && obj != _screen.Root && !obj.transform.IsChildOf(_screen.Root.transform))
+                    Reset();
+                    return;
+                }
+                if (_screen.Layer < 0) return;
+                ApplyCameraLayers();
+                if (Time.realtimeSinceStartup >= _nextLayerCheck)
+                {
+                    _nextLayerCheck = Time.realtimeSinceStartup + LayerCheckInterval;
+                    foreach (GameObject obj in Resources.FindObjectsOfTypeAll<GameObject>())
                     {
-                        _failed = true;
-                        Reset();
-                        Plugin.L.LogError("Virtual screen layer is in use by another object; using native notes.");
-                        break;
+                        if (obj != null && obj.layer == _screen.Layer
+                            && obj != _screen.Root && !obj.transform.IsChildOf(_screen.Root.transform))
+                        {
+                            _failed = true;
+                            Reset();
+                            Plugin.L.LogError("Virtual screen layer is in use by another object; using native notes.");
+                            break;
+                        }
                     }
                 }
+            }
+            catch (Exception e)
+            {
+                _failed = true;
+                Reset();
+                Plugin.L.LogError("Virtual screen update failed; using native notes: " + e);
             }
         }
 
@@ -221,6 +267,7 @@ namespace BeatArenhax
                 if (camera != null)
                     camera.cullingMask = included ? camera.cullingMask | bit : camera.cullingMask & ~bit;
             CameraMasks.Clear();
+            _cameraBuffer = null;
             RestoreRenderers();
             Renderers.Clear();
             if (_screen == null) return;
@@ -234,34 +281,7 @@ namespace BeatArenhax
             Screen screen = new() { Player = player, Sequence = sequence, CustomSong = Patches.CurrentDrumSong() != null };
             try
             {
-                screen.Chips = LoadTexture(Path.Combine(skin, "Graphics", "7_chips_drums.png"), 718, 640);
-                screen.Pads = LoadTexture(Path.Combine(skin, "Graphics", "7_pads.png"), 384, 288);
-                screen.Fire = LoadOptionalTexture(Path.Combine(skin, "Graphics", "ScreenPlayDrums chip fire.png"), 1800, 1500, true);
-                screen.Judgments = LoadOptionalTexture(Path.Combine(skin, "Graphics", "7_judge strings.png"), 1250, 4080);
-                screen.ChipSprites = new Sprite[10];
-                screen.PadSprites = new Sprite[VirtualScreenLayout.LaneCount];
-                screen.Icons = new Sprite[10, 8];
-                int[] chipX = [70, 126, 190, 246, 302, 358, 428, 538];
-                int[] chipWidth = [56, 64, 56, 56, 56, 74, 48, 74];
-                int[] padX = [96, 0, 96, 192, 288, 192, 288, 0];
-                int[] padY = [0, 96, 96, 96, 96, 0, 0, 0];
-                for (int i = 0; i < 8; i++)
-                {
-                    screen.ChipSprites[i] = SpriteAt(screen.Chips, chipX[i], 0, chipWidth[i], 64);
-                    screen.PadSprites[i] = SpriteAt(screen.Pads, padX[i], padY[i], 96, 96);
-                    if (i is 0 or 5 or 6 or 7)
-                        for (int frame = 0; frame < 8; frame++)
-                            screen.Icons[i, frame] = SpriteAt(screen.Chips, chipX[i], 128 + (64 * frame), chipWidth[i], 64);
-                }
-                screen.PadSprites[8] = SpriteAt(screen.Pads, 96, 192, 96, 96);
-                screen.PadSprites[9] = SpriteAt(screen.Pads, 0, 192, 96, 96);
-                screen.ChipSprites[8] = SpriteAt(screen.Chips, VirtualScreenLayout.LeftPedalChipX, 0, VirtualScreenLayout.LeftPedalChipWidth, 64);
-                screen.ChipSprites[9] = SpriteAt(screen.Chips, 0, 0, 70, 64);
-                for (int frame = 0; frame < 8; frame++)
-                {
-                    screen.Icons[8, frame] = SpriteAt(screen.Chips, VirtualScreenLayout.LeftPedalChipX, 128 + (64 * frame), VirtualScreenLayout.LeftPedalChipWidth, 64);
-                    screen.Icons[9, frame] = SpriteAt(screen.Chips, 0, 128 + (64 * frame), 70, 64);
-                }
+                LoadSkin(screen, skin);
                 if (Plugin.Settings.VirtualScreenShowAuto)
                 {
                     CustomSongs.CustomSong song = Patches.CurrentDrumSong();
@@ -277,33 +297,8 @@ namespace BeatArenhax
                         screen.AutomaticNotes.Sort((a, b) => a.Time.CompareTo(b.Time));
                     }
                     if (screen.AutomaticNotes.Count > 0 && Plugin.Settings.VirtualScreenGrayAuto)
-                    {
-                        screen.GrayChips = LoadTexture(Path.Combine(skin, "Graphics", "7_chips_drums.png"), 718, 640, gray: true);
-                        screen.GrayChipSprites = new Sprite[10];
-                        screen.GrayIcons = new Sprite[10, 8];
-                        for (int key = 0; key < 10; key++)
-                        {
-                            screen.GrayChipSprites[key] = Sprite.Create(screen.GrayChips, screen.ChipSprites[key].rect, new Vector2(0.5f, 0.5f), 100f);
-                            for (int frame = 0; frame < 8; frame++)
-                                if (screen.Icons[key, frame] != null)
-                                    screen.GrayIcons[key, frame] = Sprite.Create(screen.GrayChips, screen.Icons[key, frame].rect, new Vector2(0.5f, 0.5f), 100f);
-                        }
-                    }
+                        LoadGraySkin(screen, skin);
                     Plugin.L.LogInfo($"Virtual screen automatic notes: {screen.AutomaticNotes.Count}, grayscale={Plugin.Settings.VirtualScreenGrayAuto}.");
-                }
-                if (screen.Fire != null)
-                {
-                    screen.FireSprites = new Sprite[10, VirtualScreenLayout.FireFrameCount];
-                    for (int key = 0; key < 10; key++)
-                        for (int frame = 0; frame < VirtualScreenLayout.FireFrameCount; frame++)
-                            screen.FireSprites[key, frame] = SpriteAt(screen.Fire, frame * 150, VirtualScreenLayout.FireRow(key) * 150, 150, 150);
-                }
-                if (screen.Judgments != null)
-                {
-                    screen.JudgmentSprites = new Sprite[5, VirtualScreenLayout.JudgeFrameCount];
-                    for (int grade = 0; grade < 5; grade++)
-                        for (int frame = 0; frame < VirtualScreenLayout.JudgeFrameCount; frame++)
-                            screen.JudgmentSprites[grade, frame] = SpriteAt(screen.Judgments, grade * 250, frame * 170, 250, 170);
                 }
 
                 DrumInput input = player.Input;
@@ -313,11 +308,10 @@ namespace BeatArenhax
                 screen.Red = input.drumObjects[3].GetComponent<Renderer>();
                 if (screen.Green == null || screen.Red == null)
                     throw new InvalidOperationException("The central drum renderers are unavailable.");
-                if (!Plugin.Settings.SpectatorShowVirtualScreen
-                    && (Plugin.Settings.SpectatorCamera != SpectatorCamera.VR || Plugin.Settings.SpectatorCinematicGameplay))
+                if (HiddenFromSpectator)
                 {
                     screen.Layer = FindScreenLayer();
-                    _nextLayerCheck = Time.realtimeSinceStartup + 1f;
+                    _nextLayerCheck = Time.realtimeSinceStartup + LayerCheckInterval;
                 }
                 screen.Root = new GameObject("BeatArenhax_VirtualScreen");
                 screen.Root.SetActive(false);
@@ -353,8 +347,10 @@ namespace BeatArenhax
                 bassDrum.sprite = screen.PadSprites[9];
                 Solid(root, "Judge", new Vector2(VirtualScreenLayout.Width * 0.5f, VirtualScreenLayout.JudgeY),
                     new Vector2(VirtualScreenLayout.Width, 3f), Color.yellow);
-                GameObject effects = new("Feedback");
-                effects.layer = root.gameObject.layer;
+                GameObject effects = new("Feedback")
+                {
+                    layer = root.gameObject.layer
+                };
                 screen.Effects = effects.AddComponent<RectTransform>();
                 screen.Effects.SetParent(root, false);
                 screen.Effects.anchorMin = screen.Effects.anchorMax = Vector2.zero;
@@ -395,70 +391,37 @@ namespace BeatArenhax
             throw new InvalidOperationException("No unused layer is available for the virtual screen.");
         }
 
+        // Hides the screen layer from the spectator camera and shows it to the other cameras that
+        // render the default layer. Runs every frame without allocating and writes a mask only
+        // when a camera is new or its mask was changed since.
         private static void ApplyCameraLayers()
         {
             int bit = 1 << _screen.Layer;
-            foreach (Camera camera in Camera.allCameras)
+            int count = Camera.allCamerasCount;
+            if (_cameraBuffer == null || _cameraBuffer.Length < count)
+                _cameraBuffer = new Il2CppReferenceArray<Camera>(Math.Max(count, 8));
+            count = Camera.GetAllCameras(_cameraBuffer);
+            for (int i = 0; i < count; i++)
             {
+                Camera camera = _cameraBuffer[i];
                 if (camera == null) continue;
                 int mask = camera.cullingMask;
-                if (!CameraMasks.ContainsKey(camera.GetInstanceID()))
-                    CameraMasks.Add(camera.GetInstanceID(), (camera, (mask & bit) != 0));
-                if (SpectatorPatches.IsSpectatorCamera(camera))
-                    camera.cullingMask = mask & ~bit;
-                else if ((mask & 1) != 0)
-                    camera.cullingMask = mask | bit;
+                int id = camera.GetInstanceID();
+                if (!CameraMasks.ContainsKey(id))
+                    CameraMasks.Add(id, (camera, (mask & bit) != 0));
+                int wanted = SpectatorPatches.IsSpectatorCamera(camera) ? mask & ~bit
+                    : (mask & 1) != 0 ? mask | bit
+                    : mask;
+                if (wanted != mask) camera.cullingMask = wanted;
             }
         }
-
-        private static Texture2D LoadTexture(string path, int width, int height, bool fire = false, bool gray = false)
-        {
-            Texture2D texture = new(2, 2, TextureFormat.RGBA32, false);
-            try
-            {
-                if (!ImageConversion.LoadImage(texture, File.ReadAllBytes(path), !fire && !gray))
-                    throw new InvalidDataException("Could not decode " + path);
-                if (texture.width < width || texture.height < height)
-                    throw new InvalidDataException($"Skin texture {path} is too small: {texture.width}x{texture.height}.");
-                if (fire || gray)
-                {
-                    var pixels = texture.GetPixels32();
-                    for (int i = 0; i < pixels.Length; i++)
-                    {
-                        Color32 pixel = pixels[i];
-                        if (fire) VirtualScreenLayout.FirePixel(ref pixel.r, ref pixel.g, ref pixel.b, ref pixel.a);
-                        if (gray) pixel.r = pixel.g = pixel.b = VirtualScreenLayout.GrayPixel(pixel.r, pixel.g, pixel.b);
-                        pixels[i] = pixel;
-                    }
-                    texture.SetPixels32(pixels);
-                    texture.Apply(false, true);
-                }
-                return texture;
-            }
-            catch
-            {
-                UnityEngine.Object.Destroy(texture);
-                throw;
-            }
-        }
-
-        private static Texture2D LoadOptionalTexture(string path, int width, int height, bool fire = false)
-        {
-            try { return LoadTexture(path, width, height, fire); }
-            catch (Exception e)
-            {
-                Plugin.L.LogWarning("Virtual screen optional feedback texture unavailable: " + path + ": " + e.Message);
-                return null;
-            }
-        }
-
-        private static Sprite SpriteAt(Texture2D texture, int x, int y, int width, int height) =>
-            Sprite.Create(texture, new Rect(x, texture.height - y - height, width, height), new Vector2(0.5f, 0.5f), 100f);
 
         private static Image ImageAt(RectTransform parent, string name, Vector2 position, Vector2 size)
         {
-            GameObject obj = new(name);
-            obj.layer = parent.gameObject.layer;
+            GameObject obj = new(name)
+            {
+                layer = parent.gameObject.layer
+            };
             RectTransform rect = obj.AddComponent<RectTransform>();
             rect.SetParent(parent, false);
             rect.anchorMin = rect.anchorMax = Vector2.zero;
@@ -484,9 +447,9 @@ namespace BeatArenhax
             Vector3 right = screen.Red.bounds.center;
             (float x, float z) = VirtualScreenLayout.Forward(right.x - left.x, right.z - left.z);
             Vector3 forward = new(x, 0f, z);
-            screen.Root.transform.position = (left + right) * 0.5f
-                + forward * (VirtualScreenLayout.BaseDistance * Plugin.Settings.VirtualScreenDistanceScale)
-                + Vector3.up * VirtualScreenLayout.CenterHeight(Plugin.Settings.VirtualScreenScale, Plugin.Settings.VirtualScreenOffsetY);
+            screen.Root.transform.position = ((left + right) * 0.5f)
+                + (forward * (VirtualScreenLayout.BaseDistance * Plugin.Settings.VirtualScreenDistanceScale))
+                + (Vector3.up * VirtualScreenLayout.CenterHeight(Plugin.Settings.VirtualScreenScale, Plugin.Settings.VirtualScreenOffsetY));
             screen.Root.transform.localScale = Vector3.one
                 * (VirtualScreenLayout.WorldUnitsPerPixel * Plugin.Settings.VirtualScreenScale);
             screen.Root.transform.rotation = Quaternion.LookRotation(forward, Vector3.up);
@@ -519,7 +482,7 @@ namespace BeatArenhax
             int low = 0, high = screen.AutomaticNotes.Count;
             while (low < high)
             {
-                int middle = low + (high - low) / 2;
+                int middle = low + ((high - low) / 2);
                 if (screen.AutomaticNotes[middle].Time < current) low = middle + 1;
                 else high = middle;
             }
@@ -578,7 +541,7 @@ namespace BeatArenhax
             PedalPatches.VisitViews(player, Hide);
             foreach (NotesObjectPool.Note note in player.m_useNoteList)
                 Hide(note.gameObject);
-            foreach (var lane in player.m_sameLineList.notesList)
+            foreach (Il2CppSystem.Collections.Generic.List<NotesObjectPool.Note> lane in player.m_sameLineList.notesList)
                 foreach (NotesObjectPool.Note note in lane)
                     if (note != null) Hide(note.gameObject);
             foreach (GameObject effect in player.m_synchroGuitarObject) Hide(effect);
@@ -609,37 +572,6 @@ namespace BeatArenhax
                 if (renderer != null) renderer.enabled = enabled;
             Hidden.Clear();
             HiddenIds.Clear();
-        }
-
-        private static void Destroy(Screen screen)
-        {
-            if (screen.Root != null) UnityEngine.Object.Destroy(screen.Root);
-            if (screen.ChipSprites != null)
-                foreach (Sprite sprite in screen.ChipSprites)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.GrayChipSprites != null)
-                foreach (Sprite sprite in screen.GrayChipSprites)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.GrayIcons != null)
-                foreach (Sprite sprite in screen.GrayIcons)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.PadSprites != null)
-                foreach (Sprite sprite in screen.PadSprites)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.Icons != null)
-                foreach (Sprite sprite in screen.Icons)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.FireSprites != null)
-                foreach (Sprite sprite in screen.FireSprites)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.JudgmentSprites != null)
-                foreach (Sprite sprite in screen.JudgmentSprites)
-                    if (sprite != null) UnityEngine.Object.Destroy(sprite);
-            if (screen.Chips != null) UnityEngine.Object.Destroy(screen.Chips);
-            if (screen.GrayChips != null) UnityEngine.Object.Destroy(screen.GrayChips);
-            if (screen.Pads != null) UnityEngine.Object.Destroy(screen.Pads);
-            if (screen.Fire != null) UnityEngine.Object.Destroy(screen.Fire);
-            if (screen.Judgments != null) UnityEngine.Object.Destroy(screen.Judgments);
         }
     }
 }

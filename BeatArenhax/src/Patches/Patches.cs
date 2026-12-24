@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using BeatArenhax.CustomAvatars;
 using BeatArenhax.CustomSongs;
 using HarmonyLib;
 
@@ -9,36 +10,44 @@ namespace BeatArenhax
     {
         [ThreadStatic] private static bool _inCurrentSong;
 
-        internal static bool DebugAutoplayActive;
+        // Applied in this order: hooks on the same method run in registration order.
+        private static readonly Action<Harmony>[] Features =
+        [
+            StartupPatches.Apply,
+            DemoPlayer.Apply,
+            GrabWithoutWaitPatches.Apply,
+            SongPanelPatches.Apply,
+            ResultMenuPatches.Apply,
+            FastSlowPatches.Apply,
+            VirtualScreenPatches.Apply,
+            PedalPatches.Apply,
+            SpectatorPatches.Apply,
+            SongDataPatches.Apply,
+            PartnerReplayPatches.Apply,
+            CustomScorePatches.Apply,
+            DecimalLevelPatches.Apply,
+            CustomDifficultyPatches.Apply,
+            AudioPatches.Apply,
+            StageVideoPatches.Apply,
+            SongSelectPatches.Apply,
+            SongWheelStatsPatches.Apply,
+            FolderNamePatches.Apply,
+            FolderPickerPatches.Apply,
+            SongWheelTouchPatches.Apply,
+            OfflineUIPatches.Apply,
+            QuitButtonPatches.Apply,
+            ModSettingsMenuPatches.Apply,
+            ArtworkPatches.Apply,
+            SongWheelLazyPatches.Apply,
+            PlayerInfoPatches.Apply,
+            ResultDifficultyPatches.Apply,
+            CustomAvatarPatches.Apply,
+        ];
 
         internal static void Apply(Harmony h)
         {
-            StartupPatches.Apply(h);
-            GrabWithoutWaitPatches.Apply(h);
-            ResultMenuPatches.Apply(h);
-            FastSlowPatches.Apply(h);
-            VirtualScreenPatches.Apply(h);
-            PedalPatches.Apply(h);
-            SpectatorPatches.Apply();
-            SongDataPatches.Apply(h);
-            PartnerReplayPatches.Apply(h);
-            CustomScorePatches.Apply(h);
-            DecimalLevelPatches.Apply(h);
-            CustomDifficultyPatches.Apply(h);
-            AudioPatches.Apply(h);
-            StageVideoPatches.Apply(h);
-            SongSelectPatches.Apply(h);
-            SongWheelStatsPatches.Apply(h);
-            FolderNamePatches.Apply(h);
-            FolderPickerPatches.Apply(h);
-            SongWheelTouchPatches.Apply(h);
-            OfflineUIPatches.Apply(h);
-            QuitButtonPatches.Apply(h);
-            ModSettingsMenuPatches.Apply(h);
-            ArtworkPatches.Apply(h);
-            SongWheelLazyPatches.Apply(h);
-            PlayerInfoPatches.Apply(h);
-            ResultDifficultyPatches.Apply(h);
+            foreach (Action<Harmony> apply in Features)
+                ErrorLog.Run(apply.Method.DeclaringType?.Name, () => apply(h));
         }
 
         // Finalizers run even when the original throws; use them to reset state set by a prefix.
@@ -56,6 +65,22 @@ namespace BeatArenhax
             catch (Exception e)
             {
                 Plugin.L.LogError($"Patch {targetType.Name}.{method} failed: {e.Message}");
+            }
+        }
+
+        /// <summary>Prefixes the hand haptics call. Its GuitarHand overload is not used by buttons.</summary>
+        internal static void PatchHandVibration(Harmony h, Type owner, string prefix)
+        {
+            try
+            {
+                MethodInfo target = AccessTools.Method(typeof(BInput), nameof(BInput.StartVibration),
+                    [typeof(BInput.Hand), typeof(BInput.Vibration), typeof(float)])
+                    ?? throw new MissingMethodException(nameof(BInput), nameof(BInput.StartVibration));
+                _ = h.Patch(target, prefix: new HarmonyMethod(owner, prefix));
+            }
+            catch (Exception e)
+            {
+                Plugin.L.LogError("Patch BInput.StartVibration(Hand) failed: " + e.Message);
             }
         }
 

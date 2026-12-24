@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using BeatArenhax;
 
 namespace BeatArenhax.CustomSongs
 {
@@ -19,9 +18,7 @@ namespace BeatArenhax.CustomSongs
                 ChartDifficultyCut.Hardest => Math.Max(0, ordered.Count - VisibleCount),
                 _ => throw new ArgumentOutOfRangeException(nameof(cut)),
             };
-            return ordered.Skip(start).Take(VisibleCount).ToArray();
+            return [.. ordered.Skip(start).Take(VisibleCount)];
         }
-
-        public static string RecognizedColor(string label) => Colors.DifficultyColor(label);
     }
 }

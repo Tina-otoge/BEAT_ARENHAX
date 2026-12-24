@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -19,8 +20,12 @@ namespace BeatArenhax.CustomSongs
 
         internal CustomScore Copy() => new()
         {
-            SongId = SongId, PlayType = PlayType, SetIndex = SetIndex,
-            PlayCount = PlayCount, Score = Score, Judges = (int[])Judges.Clone(),
+            SongId = SongId,
+            PlayType = PlayType,
+            SetIndex = SetIndex,
+            PlayCount = PlayCount,
+            Score = Score,
+            Judges = (int[])Judges.Clone(),
         };
     }
 
@@ -36,6 +41,9 @@ namespace BeatArenhax.CustomSongs
             public int Version { get; set; }
             public List<CustomScore> Scores { get; set; }
         }
+
+        // Memory only: scores last until the game closes.
+        private CustomScoreStore() { }
 
         public CustomScoreStore(string path)
         {
@@ -57,6 +65,32 @@ namespace BeatArenhax.CustomSongs
             }
         }
 
+        /// <summary>
+        /// Opens the score file. A corrupt one is renamed to "&lt;name&gt;.broken-&lt;date&gt;" and replaced by an empty store.
+        /// One that cannot be opened or renamed is left alone, and scores are kept in memory only.
+        /// <paramref name="problem"/> is null, or says what was wrong and what was done.
+        /// </summary>
+        public static CustomScoreStore Open(string path, out string problem)
+        {
+            problem = null;
+            try
+            {
+                try { return new CustomScoreStore(path); }
+                catch (Exception e) when (e is JsonException or InvalidDataException)
+                {
+                    string broken = path + ".broken-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+                    File.Move(path, broken);
+                    problem = $"'{path}' is corrupt and was renamed to '{broken}'; starting with empty custom scores. {e}";
+                    return new CustomScoreStore(path);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                problem = $"'{path}' cannot be opened; custom scores of this session will not be saved. {e}";
+                return new CustomScoreStore();
+            }
+        }
+
         public CustomScore Get(CustomScoreKey key)
         {
             ValidateKey(key);
@@ -66,7 +100,7 @@ namespace BeatArenhax.CustomSongs
         public IReadOnlyList<CustomScore> GetSongScores(int songId)
         {
             if (songId <= 0) throw new ArgumentOutOfRangeException(nameof(songId));
-            lock (_lock) return _scores.Values.Where(score => score.SongId == songId).Select(score => score.Copy()).ToArray();
+            lock (_lock) return [.. _scores.Values.Where(score => score.SongId == songId).Select(score => score.Copy())];
         }
 
         public bool Update(CustomScoreKey key, int score, int[] judges)
@@ -81,7 +115,9 @@ namespace BeatArenhax.CustomSongs
                 bool best = previous == null || previous.PlayCount == 0 || score > previous.Score;
                 CustomScore next = new()
                 {
-                    SongId = key.SongId, PlayType = key.PlayType, SetIndex = key.SetIndex,
+                    SongId = key.SongId,
+                    PlayType = key.PlayType,
+                    SetIndex = key.SetIndex,
                     PlayCount = checked((previous?.PlayCount ?? 0) + 1),
                     Score = best ? score : previous.Score,
                     Judges = (int[])(best ? judges : previous.Judges).Clone(),
@@ -95,24 +131,8 @@ namespace BeatArenhax.CustomSongs
 
         private void Write(List<CustomScore> scores)
         {
-            string directory = Path.GetDirectoryName(_path);
-            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
-                throw new DirectoryNotFoundException("Custom score directory does not exist: " + directory);
-            string temporary = Path.Combine(directory, "." + Path.GetFileName(_path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
-            try
-            {
-                using (FileStream stream = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                {
-                    JsonSerializer.Serialize(stream, new ScoreFile { Version = CurrentVersion, Scores = scores });
-                    stream.Flush(true);
-                }
-                if (File.Exists(_path)) File.Replace(temporary, _path, null);
-                else File.Move(temporary, _path);
-            }
-            finally
-            {
-                if (File.Exists(temporary)) File.Delete(temporary);
-            }
+            if (_path == null) return;
+            AtomicFile.Write(_path, stream => JsonSerializer.Serialize(stream, new ScoreFile { Version = CurrentVersion, Scores = scores }));
         }
 
         private static void ValidateKey(CustomScoreKey key)

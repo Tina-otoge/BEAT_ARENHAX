@@ -1,15 +1,16 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using BeatArenhax.CustomSongs;
+using Bvr;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using UnityEngine;
 using UnityEngine.Video;
 
 namespace BeatArenhax
 {
-    internal static class StageVideoPatches
+    internal static partial class StageVideoPatches
     {
         private const string MonitorTexture = "Texture2D_15597B87";
         private const int VideoBackgroundQueue = (int)UnityEngine.Rendering.RenderQueue.Geometry - 2;
@@ -25,11 +26,9 @@ namespace BeatArenhax
         private static float _prepareAt;
         private static bool _started, _paused, _failed, _ended;
         private static double _lastTime;
-        private static RenderTexture _dimmedVideo;
-        private static Material _dimOverlay;
-        private static GameObject _centerObject;
-        private static Mesh _centerMesh;
-        private static Material _centerMaterial;
+        // Wraps the decoder's current native texture; re-wrapped only when the pointer changes.
+        private static Texture _videoTexture;
+        private static IntPtr _videoTexturePointer;
 
         private sealed class MonitorState
         {
@@ -44,13 +43,20 @@ namespace BeatArenhax
 
         private static void Update_Pre(StageDirector __instance)
         {
-            if (_director != __instance) return;
-            foreach (MonitorState state in Monitors.Values)
+            try
             {
-                if (state.Material == null) continue;
-                state.Material.shader = state.Shader;
-                state.Material.renderQueue = state.RenderQueue;
-                state.Material.SetTexture(MonitorTexture, state.Original);
+                if (_director != __instance) return;
+                foreach (MonitorState state in Monitors.Values)
+                {
+                    if (state.Material == null) continue;
+                    state.Material.shader = state.Shader;
+                    state.Material.renderQueue = state.RenderQueue;
+                    state.Material.SetTexture(MonitorTexture, state.Original);
+                }
+            }
+            catch (Exception e)
+            {
+                ErrorLog.Once("Restoring stage monitors before the director update", e);
             }
         }
 
@@ -111,7 +117,12 @@ namespace BeatArenhax
                 IntPtr pointer = _native.GetTexture(_player.Pointer);
                 if (pointer != IntPtr.Zero && __instance.m_helper != null)
                 {
-                    Render(__instance.m_helper, new Texture(pointer));
+                    if (pointer != _videoTexturePointer || _videoTexture == null)
+                    {
+                        _videoTexture = new Texture(pointer);
+                        _videoTexturePointer = pointer;
+                    }
+                    Render(__instance.m_helper, _videoTexture);
                 }
             }
             catch (Exception error)
@@ -171,14 +182,14 @@ namespace BeatArenhax
                 if (_videoShader == null) throw new InvalidOperationException("The stereo-compatible video shader Hidden/VideoComposite is unavailable.");
                 Plugin.L.LogInfo("DTX video shader: Hidden/VideoComposite (2D video in mono and stereo)");
             }
-            var lists = helper.m_monitorLists;
+            Il2CppReferenceArray<Il2CppSystem.Collections.Generic.List<StageHelper.Monitor>> lists = helper.m_monitorLists;
             if (lists == null) return;
             if (Monitors.Count == 0)
             {
-                foreach (var list in lists)
+                foreach (Il2CppSystem.Collections.Generic.List<StageHelper.Monitor> list in lists)
                 {
                     if (list == null) continue;
-                    foreach (var monitor in list) CaptureMonitor(monitor.m_material);
+                    foreach (StageHelper.Monitor monitor in list) CaptureMonitor(monitor.m_material);
                 }
             }
             foreach (MonitorState state in Monitors.Values)
@@ -223,100 +234,9 @@ namespace BeatArenhax
             Plugin.L.LogInfo("DTX video monitor: " + material.name);
         }
 
-        private static void EnsureCenterOverlay(Bvr.StageHelper helper)
-        {
-            if (_centerObject != null) return;
-            Transform backdrop = helper.transform.Find("pCylinder65");
-            if (backdrop == null) throw new InvalidOperationException("Center video backdrop pCylinder65 was not found.");
-            // The authored pCylinder65 mesh is not CPU-readable. Its center and side
-            // panels share Outside's material; Inside is a different stage display.
-            // Match the four center-panel corners/UVs from the original stage asset.
-            _centerMesh = new Mesh
-            {
-                name = "BeatArenhax center video",
-                vertices = new Vector3[]
-                {
-                    new(-6.8609943f, -11.752952f, 23.271477f),
-                    new(-6.8609943f, 2.0071523f, 23.271477f),
-                    new(6.863912f, 2.0071523f, 23.271477f),
-                    new(6.863912f, -11.752952f, 23.271477f),
-                },
-                uv = new Vector2[] { new(0, 0), new(0, 1), new(1, 1), new(1, 0) },
-                triangles = new int[] { 0, 1, 2, 0, 2, 3 },
-            };
-            _centerMesh.RecalculateBounds();
-            _centerMaterial = new Material(_videoShader);
-            ConfigureVideoMaterial(_centerMaterial, VideoBackgroundQueue + 1);
-            _centerObject = new GameObject("BeatArenhax_CenterVideo");
-            _centerObject.layer = backdrop.gameObject.layer;
-            _centerObject.transform.SetParent(backdrop, false);
-            _centerObject.AddComponent<MeshFilter>().sharedMesh = _centerMesh;
-            MeshRenderer renderer = _centerObject.AddComponent<MeshRenderer>();
-            renderer.sharedMaterial = _centerMaterial;
-            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            renderer.receiveShadows = false;
-        }
-
-        private static Texture DimCenterVideo(Texture source)
-        {
-            if (_dimOverlay == null)
-            {
-                Shader shader = Shader.Find("UI/Default");
-                if (shader == null) throw new InvalidOperationException("Center video dimming requires UI/Default.");
-                _dimOverlay = new Material(shader);
-                _dimOverlay.SetColor("_Color", new Color(0, 0, 0, Plugin.Settings.CenterVideoDim));
-            }
-            if (_dimmedVideo == null || _dimmedVideo.width != source.width || _dimmedVideo.height != source.height)
-            {
-                ReleaseDimmedVideo();
-                _dimmedVideo = new RenderTexture(source.width, source.height, 0, RenderTextureFormat.ARGB32);
-                if (!_dimmedVideo.Create()) throw new InvalidOperationException("Could not allocate the center video render texture.");
-                Plugin.L.LogInfo($"DTX center video dim: {Plugin.Settings.CenterVideoDim:0.###}, {source.width}x{source.height}; outside monitors unchanged");
-            }
-            RenderTexture previous = RenderTexture.active;
-            try
-            {
-                Graphics.Blit(source, _dimmedVideo);
-                RenderTexture.active = _dimmedVideo;
-                if (!_dimOverlay.SetPass(0)) throw new InvalidOperationException("Could not activate the center video dimming shader.");
-                GL.PushMatrix();
-                try
-                {
-                    GL.LoadOrtho();
-                    GL.Begin(GL.QUADS);
-                    GL.Color(Color.white);
-                    GL.TexCoord2(0, 0); GL.Vertex3(0, 0, 0);
-                    GL.TexCoord2(0, 1); GL.Vertex3(0, 1, 0);
-                    GL.TexCoord2(1, 1); GL.Vertex3(1, 1, 0);
-                    GL.TexCoord2(1, 0); GL.Vertex3(1, 0, 0);
-                    GL.End();
-                }
-                finally { GL.PopMatrix(); }
-            }
-            finally { RenderTexture.active = previous; }
-            return _dimmedVideo;
-        }
-
-        private static void ReleaseDimmedVideo()
-        {
-            if (_dimmedVideo == null) return;
-            _dimmedVideo.Release();
-            UnityEngine.Object.Destroy(_dimmedVideo);
-            _dimmedVideo = null;
-        }
-
         private static void RestoreMonitors()
         {
-            if (_centerObject != null)
-            {
-                _centerObject.SetActive(false);
-                UnityEngine.Object.Destroy(_centerObject);
-            }
-            if (_centerMaterial != null) UnityEngine.Object.Destroy(_centerMaterial);
-            if (_centerMesh != null) UnityEngine.Object.Destroy(_centerMesh);
-            _centerObject = null;
-            _centerMaterial = null;
-            _centerMesh = null;
+            DestroyCenterOverlay();
             foreach (MonitorState state in Monitors.Values)
             {
                 if (state.Material == null) continue;
@@ -353,42 +273,10 @@ namespace BeatArenhax
             _event = _loadedEvent = -1;
             _started = _paused = _failed = _ended = false;
             _lastTime = 0;
+            _videoTexture = null;
+            _videoTexturePointer = IntPtr.Zero;
             if (_dimOverlay != null) UnityEngine.Object.Destroy(_dimOverlay);
             _dimOverlay = null;
-        }
-
-        // VideoPlayer's managed API was stripped from this game. Use Unity 2019.4's
-        // named internal calls, never version-specific native offsets or modified interop DLLs.
-        private sealed class NativeVideo
-        {
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ActionCall(IntPtr player);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate byte BoolCall(IntPtr player);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate IntPtr ObjectCall(IntPtr player);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void IntCall(IntPtr player, int value);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ByteCall(IntPtr player, byte value);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void DoubleCall(IntPtr player, double value);
-            [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void StringCall(IntPtr player, IntPtr value);
-
-            internal readonly ActionCall Prepare = Resolve<ActionCall>("Prepare");
-            internal readonly ActionCall Play = Resolve<ActionCall>("Play");
-            internal readonly ActionCall Pause = Resolve<ActionCall>("Pause");
-            internal readonly ActionCall Stop = Resolve<ActionCall>("Stop");
-            private readonly BoolCall _prepared = Resolve<BoolCall>("get_isPrepared");
-            internal readonly ObjectCall GetTexture = Resolve<ObjectCall>("get_texture");
-            internal readonly IntCall SetSource = Resolve<IntCall>("set_source");
-            internal readonly IntCall SetAudioMode = Resolve<IntCall>("set_audioOutputMode");
-            internal readonly IntCall SetRenderMode = Resolve<IntCall>("set_renderMode");
-            internal readonly IntCall SetTimeReference = Resolve<IntCall>("set_timeReference");
-            internal readonly ByteCall SetPlayOnAwake = Resolve<ByteCall>("set_playOnAwake");
-            internal readonly ByteCall SetLooping = Resolve<ByteCall>("set_isLooping");
-            internal readonly DoubleCall SetTime = Resolve<DoubleCall>("set_time");
-            internal readonly DoubleCall SetReferenceTime = Resolve<DoubleCall>("set_externalReferenceTime");
-            internal readonly StringCall SetUrl = Resolve<StringCall>("set_url");
-
-            internal bool Prepared(IntPtr player) => _prepared(player) != 0;
-
-            private static T Resolve<T>(string method) where T : Delegate =>
-                IL2CPP.ResolveICall<T>("UnityEngine.Video.VideoPlayer::" + method);
         }
     }
 }

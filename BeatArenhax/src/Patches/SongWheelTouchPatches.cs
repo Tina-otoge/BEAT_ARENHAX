@@ -37,24 +37,45 @@ namespace BeatArenhax
         // configured delay instead.
         private static void ButtonColliderUpdate_Pre(ButtonCollider __instance)
         {
-            float delay = Plugin.Settings.SongWheelTouchSelectTimeMs / 1000f;
-            if (delay <= VanillaSelectDelay || !__instance.isStartTouch || !Plates.ContainsKey(__instance.Pointer)) return;
-            __instance.touchTimer -= Time.deltaTime * (1f - (VanillaSelectDelay / delay));
+            try
+            {
+                float delay = Plugin.Settings.SongWheelTouchSelectTimeMs / 1000f;
+                if (delay <= VanillaSelectDelay || !__instance.isStartTouch || !TryGetPlate(__instance, out _)) return;
+                __instance.touchTimer -= Time.deltaTime * (1f - (VanillaSelectDelay / delay));
+            }
+            catch (Exception e) { ErrorLog.Once("Song wheel touch timer", e); }
+        }
+
+        // A destroyed plate's collider pointer can be reused by an unrelated ButtonCollider; drop such entries.
+        private static bool TryGetPlate(ButtonCollider collider, out MusicPlateBase plate)
+        {
+            if (!Plates.TryGetValue(collider.Pointer, out plate)) return false;
+            if (plate != null && plate.m_btnCollider != null && plate.m_btnCollider.Pointer == collider.Pointer) return true;
+            _ = Plates.Remove(collider.Pointer);
+            plate = null;
+            return false;
         }
 
         internal static bool Pending => _cue != null;
         internal static void StopForFilter()
         {
             Stop();
-            foreach (MusicPlateBase plate in Plates.Values)
+            List<IntPtr> destroyed = null;
+            foreach (KeyValuePair<IntPtr, MusicPlateBase> entry in Plates)
             {
-                if (plate == null || plate.m_btnCollider == null) continue;
+                MusicPlateBase plate = entry.Value;
+                if (plate == null || plate.m_btnCollider == null)
+                {
+                    (destroyed ??= []).Add(entry.Key);
+                    continue;
+                }
                 ButtonCollider collider = plate.m_btnCollider;
                 collider.StopAllCoroutines();
                 collider.isStartTouch = false;
                 collider.touchTimer = 0f;
                 collider.SetTouchFlag(false);
             }
+            if (destroyed != null) foreach (IntPtr key in destroyed) _ = Plates.Remove(key);
         }
 
         /// <summary>
@@ -72,7 +93,11 @@ namespace BeatArenhax
             // Custom previews loop in our mixer until stopped; game previews must still be playing.
             bool playing;
             try { playing = custom || SoundManager.GetInstance().IsPlaying(info); }
-            catch { playing = false; }
+            catch (Exception e)
+            {
+                ErrorLog.Once("Checking the touch preview", e);
+                playing = false;
+            }
             if (playing) Plugin.L.LogInfo($"Touch preview handed over: {cueName}");
             return playing;
         }
@@ -114,7 +139,7 @@ namespace BeatArenhax
                 ButtonCollider collider = __instance.m_btnCollider;
                 if (collider != null) Plates[collider.Pointer] = __instance;
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Registering a song wheel plate", e); }
         }
 
         // OnTriggerEnter only sets m_touchMyCollider when the plate accepted the touch (touch active, a hand, in area);
@@ -122,9 +147,9 @@ namespace BeatArenhax
         private static void OnTriggerEnter_Post(ButtonCollider __instance)
         {
             if (!Plugin.Settings.SongWheelPlayPreviewByTouching) return;
-            if (!Plates.TryGetValue(__instance.Pointer, out MusicPlateBase plate)) return;
             try
             {
+                if (!TryGetPlate(__instance, out MusicPlateBase plate)) return;
                 if (!__instance.m_touchMyCollider) return;
                 int musicId = plate.m_musicID;
                 if (musicId == _musicId) return;

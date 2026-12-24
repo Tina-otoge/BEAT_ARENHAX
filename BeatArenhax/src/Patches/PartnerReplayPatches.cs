@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using BeatArenhax.CustomSongs;
 using HarmonyLib;
+using UnityEngine;
 
 namespace BeatArenhax
 {
@@ -17,6 +18,17 @@ namespace BeatArenhax
         private static readonly Dictionary<IntPtr, ReplayState> States = [];
         [ThreadStatic] private static IntPtr _activeReplay;
         [ThreadStatic] private static int _period;
+        // The leader's SequencePlayer lives on the shared game-main object; look it up once per object.
+        private static IntPtr _leaderOwner;
+        private static SequencePlayer _leader;
+
+        /// <summary>Forgets per-replay loop state and the cached leader; call on scene change.</summary>
+        internal static void Reset()
+        {
+            States.Clear();
+            _leaderOwner = IntPtr.Zero;
+            _leader = null;
+        }
 
         internal static void Apply(Harmony h)
         {
@@ -29,15 +41,39 @@ namespace BeatArenhax
         private static void Update_Pre(AvatarReplay __instance, out int __state)
         {
             __state = 0;
-            if (!__instance.isPlaying || __instance.isLerping || Patches.CurrentDrumSong() == null) return;
-            if (__instance.m_gameMain == null || __instance.m_seqPlayer == null || __instance.trackingData == null) return;
-            SequencePlayer leader = __instance.m_gameMain.GetComponent<SequencePlayer>();
-            if (leader == null || leader.m_state != SequencePlayer.State.PLAYING) return;
+            try { __state = LoopTemplateReplay(__instance); }
+            catch (Exception e)
+            {
+                // Drop any partial wrap context so the original update runs unwrapped.
+                __state = 0;
+                _activeReplay = IntPtr.Zero;
+                _period = 0;
+                ErrorLog.Once("Template partner replay loop", e);
+            }
+        }
+
+        private static SequencePlayer Leader(GameObject gameMain)
+        {
+            if (_leaderOwner != gameMain.Pointer || _leader == null)
+            {
+                _leaderOwner = gameMain.Pointer;
+                _leader = gameMain.GetComponent<SequencePlayer>();
+            }
+            return _leader;
+        }
+
+        // Returns the loop period to apply in the postfix, or 0 to leave this update alone.
+        private static int LoopTemplateReplay(AvatarReplay __instance)
+        {
+            if (!__instance.isPlaying || __instance.isLerping || Patches.CurrentDrumSong() == null) return 0;
+            if (__instance.m_gameMain == null || __instance.m_seqPlayer == null || __instance.trackingData == null) return 0;
+            SequencePlayer leader = Leader(__instance.m_gameMain);
+            if (leader == null || leader.m_state != SequencePlayer.State.PLAYING) return 0;
 
             int count = __instance.trackingData.Count;
-            if (count < 2) return;
+            if (count < 2) return 0;
             int period = ReplayLoopTiming.Period(__instance.trackingData[count - 1].Time);
-            if (period == 0) return;
+            if (period == 0) return 0;
 
             if (!States.TryGetValue(__instance.Pointer, out ReplayState state))
             {
@@ -52,7 +88,7 @@ namespace BeatArenhax
                 }
                 States[__instance.Pointer] = state = new ReplayState { IsTemplate = isTemplate };
             }
-            if (!state.IsTemplate) return;
+            if (!state.IsTemplate) return 0;
 
             int musicTime = leader.MusicCount;
             int autoTime = leader.AutoMusicCount;
@@ -72,10 +108,10 @@ namespace BeatArenhax
             }
             state.PreviousMusicTime = musicTime;
             state.PreviousAutoTime = autoTime;
-            if (musicTime < period && autoTime < period) return;
+            if (musicTime < period && autoTime < period) return 0;
             _activeReplay = __instance.Pointer;
             _period = period;
-            __state = period;
+            return period;
         }
 
         private static void FindIndex_Pre(AvatarReplay __instance, ref int musicCount)

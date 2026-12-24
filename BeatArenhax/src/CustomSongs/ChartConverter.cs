@@ -65,6 +65,15 @@ namespace BeatArenhax.CustomSongs
         public const string BgmLabel = "dtxbgm";
         public const string ChipLabelPrefix = "dtx#";
 
+        /// <summary>The chart always runs at least this long after its last note or sound starts.</summary>
+        private const double MinimumTailMs = 2000;
+        /// <summary>Extra time after the longest-ringing sound ends.</summary>
+        private const double SoundTailMs = 500;
+        /// <summary>Long sounds may extend the chart by at most this much after the last note.</summary>
+        private const double MaximumSoundTailMs = 30000;
+        /// <summary>The end tick is rounded up to a multiple of this (a 32nd note at <see cref="Tpq"/> 480 is 60 ticks).</summary>
+        private const int EndTickGranularity = 60;
+
         private readonly Settings _settings = settings;
         private readonly Func<string, double> _durationMs = durationMs;
 
@@ -72,8 +81,8 @@ namespace BeatArenhax.CustomSongs
 
         private GameLane MapChannel(int channel) => channel switch
         {
-            0x13 => _settings.RightPedal.Enabled ? GameLane.BD : GameLane.None,
-            0x1B or 0x1C => _settings.LeftPedal.Enabled ? GameLane.LP : GameLane.None,
+            0x13 => _settings.RightPedalActive ? GameLane.BD : GameLane.None,
+            0x1B or 0x1C => _settings.LeftPedalActive ? GameLane.LP : GameLane.None,
             0x11 or 0x18 => GameLane.HH,
             0x12 => GameLane.SD,
             0x14 => GameLane.HT,
@@ -109,8 +118,7 @@ namespace BeatArenhax.CustomSongs
             foreach (DtxChip chip in chart.Chips)
             {
                 if (!IsDrumChannel(chip.Channel) && !IsAutoSoundChannel(chip.Channel)) continue;
-                int tick = probe.MeasureStartTick[chip.Measure]
-                    + (int)Math.Round(chip.Frac * probe.MeasureTicks[chip.Measure]);
+                int tick = probe.MeasureTick(chip.Measure, chip.Frac);
                 firstNoteMs = Math.Min(firstNoteMs, probe.TickToMs(tick));
             }
             if (firstNoteMs == double.MaxValue) firstNoteMs = 0;
@@ -122,11 +130,10 @@ namespace BeatArenhax.CustomSongs
             if (leadInMeasures < 1) leadInMeasures = 1;
             ChartTimeline timeline = ChartTimeline.Build(chart, leadInMeasures, lastMeasure);
 
+            // MeasureTick adds the ticks of every #STOP earlier in the same measure.
             int TickOf(DtxChip chip)
             {
-                int measure = chip.Measure + leadInMeasures;
-                return timeline.MeasureStartTick[measure]
-                    + (int)Math.Round(chip.Frac * timeline.MeasureTicks[measure]);
+                return timeline.MeasureTick(chip.Measure + leadInMeasures, chip.Frac);
             }
 
             List<ChartNote> notes = [];
@@ -204,9 +211,9 @@ namespace BeatArenhax.CustomSongs
                 }
                 lastChipEndMs = Math.Max(lastChipEndMs, sound.TimeMs + durationMs);
             }
-            double endMs = Math.Max(lastNoteMs + 2000, Math.Min(lastChipEndMs + 500, lastNoteMs + 30000));
+            double endMs = Math.Max(lastNoteMs + MinimumTailMs, Math.Min(lastChipEndMs + SoundTailMs, lastNoteMs + MaximumSoundTailMs));
             int endTick = timeline.MsToTick(endMs);
-            endTick = (endTick + 59) / 60 * 60;
+            endTick = (endTick + EndTickGranularity - 1) / EndTickGranularity * EndTickGranularity;
             result.LengthMs = timeline.TickToMs(endTick + Tpq);
             result.Timeline = timeline;
             result.EndTick = endTick;

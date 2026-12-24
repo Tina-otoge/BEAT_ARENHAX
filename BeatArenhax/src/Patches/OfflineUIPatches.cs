@@ -23,10 +23,7 @@ namespace BeatArenhax
             Patches.Patch(h, typeof(OfflineUIPatches), typeof(GameInfoManager), nameof(GameInfoManager.CheckOnce), nameof(CheckOfflinePlayData_Pre));
         }
 
-        private static bool Active
-        {
-            get => Plugin.Settings.HideButtonsUnavailableOffline && IsOffline;
-        }
+        private static bool Active => Plugin.Settings.HideButtonsUnavailableOffline && IsOffline;
 
         private static bool IsOffline
         {

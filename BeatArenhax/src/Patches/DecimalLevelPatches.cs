@@ -16,10 +16,10 @@ namespace BeatArenhax
 
         private static void SetDifficulty_Post(MusicPlateBase __instance, PlayerSlot slot, Difficulty difficulty)
         {
-            CustomSong song = Patches.SongById(__instance.MusicID);
-            if (song == null) return;
             try
             {
+                CustomSong song = Patches.SongById(__instance.MusicID);
+                if (song == null) return;
                 MusicInfo info = MusicInfoManager.GetInstance().GetMusicInfoByID(song.Id);
                 if (info.GetPlayType(slot) != PlayType.Drum) return;
                 SetLevel(__instance.m_levelText, difficulty == Difficulty.Basic ? song.CasualChart : song.AdvancedChart);

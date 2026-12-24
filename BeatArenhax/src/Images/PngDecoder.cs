@@ -5,12 +5,14 @@ using System.IO.Compression;
 
 namespace BeatArenhax.Images
 {
-    // Minimal PNG decoder to RGBA32 (top row first), so jackets can be converted off the main thread.
-    // Returns null for anything unusual (interlaced, corrupt); callers fall back to Unity's decoder.
+    // Minimal PNG decoder to full-resolution RGBA32, so jackets can be converted off the main thread.
+    // Rows come out bottom row first, the order Texture2D.LoadRawTextureData expects, so no flip copy is needed.
+    // Returns null for anything unusual (interlaced, corrupt, JPEG...); callers fall back to Unity's decoder.
     internal static class PngDecoder
     {
         private static readonly byte[] Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
+        /// <summary>Decodes a PNG to RGBA32 with the bottom image row first, or returns null.</summary>
         internal static byte[] Decode(byte[] file, out int width, out int height)
         {
             width = height = 0;
@@ -79,7 +81,7 @@ namespace BeatArenhax.Images
                 byte filter = raw[src];
                 Buffer.BlockCopy(raw, src + 1, line, 0, stride);
                 Unfilter(filter, line, prev, bpp);
-                WriteRow(line, rgba, y * width * 4, width, colorType, bitDepth, palette, paletteAlpha);
+                WriteRow(line, rgba, (height - 1 - y) * width * 4, width, colorType, bitDepth, palette, paletteAlpha);
                 (prev, line) = (line, prev);
             }
             return rgba;

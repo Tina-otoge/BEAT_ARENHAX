@@ -29,11 +29,11 @@ namespace BeatArenhax.Audio
         public ConvertedChart ArmedChart { get; private set; }
         private Dictionary<int, (AudioBuffer buf, float vol, float pan)> _armedWavs = [];
 
-        public CustomAudioEngine(Settings s, Action<string> log)
+        public CustomAudioEngine(Settings s, Action<string> log, float launchVolume = 1f)
         {
             _s = s;
             _log = log;
-            Mixer = new AudioMixer(s.AudioLatencyMs) { MasterVolume = s.MasterVolume, OffsetMs = s.AudioOffsetMs };
+            Mixer = new AudioMixer(s.AudioLatencyMs) { MasterVolume = s.MasterVolume * launchVolume, OffsetMs = s.AudioOffsetMs, Log = log };
             if (Mixer.Error != null) _log("Audio: " + Mixer.Error);
             if (Mixer.IsAvailable) _log($"Audio output ready: {Mixer.SampleRate} Hz, latency {s.AudioLatencyMs} ms");
         }
@@ -46,17 +46,12 @@ namespace BeatArenhax.Audio
             {
                 if (_durations.TryGetValue(path, out double duration)) return duration;
             }
-            double v = AudioDecoder.GetDurationMs(path);
-            lock (_durations) _durations[path] = v;
+            bool opened = AudioDecoder.TryGetDurationMs(path, out double v, out Exception error);
+            bool first;
+            lock (_durations) first = _durations.TryAdd(path, v);
+            // The cache keeps this to one message per file.
+            if (!opened && first) _log("Cannot read the length of " + path + ": " + error.Message);
             return v;
-        }
-
-        public ConvertedSong GetConverted(CustomSong song)
-        {
-            ConvertedSong converted = song.GetConverted(_s, DurationMs);
-            LogWarnings(song, converted.Casual);
-            LogWarnings(song, converted.Advanced);
-            return converted;
         }
 
         public ConvertedCustomChart GetConvertedChart(CustomSong song, int visibleIndex)
@@ -93,14 +88,8 @@ namespace BeatArenhax.Audio
             return buf;
         }
 
-        /// <summary>Converts a song and decodes its sounds in the background.</summary>
-        public void Prefetch(CustomSong song)
-        {
-            ConvertedSong converted = GetConverted(song);
-            PrefetchAudio(song, [converted.Casual, converted.Advanced]);
-        }
-
-        private void PrefetchAudio(CustomSong song, IEnumerable<ConvertedChart> charts)
+        // Decodes the chart's sounds in the background.
+        private void PrefetchAudio(CustomSong song, ConvertedChart chart)
         {
             lock (_lock)
             {
@@ -111,14 +100,10 @@ namespace BeatArenhax.Audio
             }
 
             HashSet<string> paths = new(StringComparer.OrdinalIgnoreCase);
-            foreach (ConvertedChart chart in charts)
+            foreach (int wavId in chart.UsedWavIds)
             {
-                foreach (int wavId in chart.UsedWavIds)
-                {
-                    string path = chart.Source.ResolveWavPath(wavId);
-                    if (path == null) continue;
-                    _ = paths.Add(path);
-                }
+                string path = chart.Source.ResolveWavPath(wavId);
+                if (path != null) _ = paths.Add(path);
             }
 
             lock (_prefetchLock)
@@ -144,27 +129,15 @@ namespace BeatArenhax.Audio
         }
 
         /// <summary>Selects the chart whose sounds are used by <see cref="PlayChip"/> and <see cref="StartSong"/>.</summary>
-        public ConvertedChart Arm(CustomSong song, int difficulty)
-        {
-            ConvertedSong converted = GetConverted(song);
-            return ArmChart(song, converted.Get(difficulty));
-        }
-
         public ConvertedCustomChart ArmSelectedChart(CustomSong song, int visibleIndex)
         {
             ConvertedCustomChart converted = GetConvertedChart(song, visibleIndex);
-            ArmChart(song, converted.Chart);
-            return converted;
-        }
-
-        private ConvertedChart ArmChart(CustomSong song, ConvertedChart chart)
-        {
-            if (ArmedSong == song && ArmedChart == chart) return chart;
+            if (ArmedSong == song && ArmedChart == converted.Chart) return converted;
             ArmedSong = song;
-            ArmedChart = chart;
+            ArmedChart = converted.Chart;
             _armedWavs = [];
-            PrefetchAudio(song, [chart]);
-            return chart;
+            PrefetchAudio(song, converted.Chart);
+            return converted;
         }
 
         public void ReleaseArmedChart()

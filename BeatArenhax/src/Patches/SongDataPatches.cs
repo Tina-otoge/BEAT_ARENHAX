@@ -12,7 +12,7 @@ namespace BeatArenhax
         private static bool _injected;
         private static string _lastChartName;
         private static MusicInfo _templateInfo;
-        private static readonly List<MusicInfo> _templates = [];
+        private static readonly List<MusicInfo> Templates = [];
         private static int _preparedSongId = -1;
         private static bool _legacyStarting;
 
@@ -67,14 +67,14 @@ namespace BeatArenhax
                 MusicInfo template = null, fallback = null;
                 bool randomTemplate = string.IsNullOrWhiteSpace(Plugin.Settings.TemplateSong);
                 HashSet<int> existingIds = [];
-                _templates.Clear();
+                Templates.Clear();
                 for (int i = 0; i < list.Count; i++)
                 {
                     MusicInfo musicInfo = list[i];
                     _ = existingIds.Add(musicInfo.Id);
                     if (musicInfo.CueSheetName == TemplateCue) template = musicInfo;
-                    if (fallback == null && musicInfo.Instrumental == 1 && musicInfo.Id < 8000) fallback = musicInfo;
-                    if (musicInfo.Id >= 0 && musicInfo.Id < 8000 && !string.IsNullOrWhiteSpace(musicInfo.CueSheetName)) _templates.Add(musicInfo);
+                    if (fallback == null && musicInfo.Instrumental == 1 && musicInfo.Id < SongIds.Limit) fallback = musicInfo;
+                    if (musicInfo.Id >= 0 && musicInfo.Id < SongIds.Limit && !string.IsNullOrWhiteSpace(musicInfo.CueSheetName)) Templates.Add(musicInfo);
                 }
                 if (template == null)
                 {
@@ -89,7 +89,12 @@ namespace BeatArenhax
                 int added = 0;
                 foreach (CustomSong song in Plugin.Library.Songs)
                 {
-                    if (existingIds.Contains(song.Id)) continue;
+                    if (existingIds.Contains(song.Id))
+                    {
+                        Plugin.L.LogWarning($"Custom song ID {song.Id} ({song.RelativeFolder}) collides with an existing game song and is not added; "
+                            + "change its ID in custom_songs_ids.txt or raise FirstSongId.");
+                        continue;
+                    }
                     MusicInfoJSON json = new()
                     {
                         Id = song.Id,
@@ -179,7 +184,7 @@ namespace BeatArenhax
             }
             MusicInfo info = MusicInfoManager.GetInstance().GetMusicInfoByID(songId);
             if (info == null) throw new InvalidOperationException($"Custom music info {songId} not found.");
-            List<MusicInfo> compatible = _templates.FindAll(candidate => TemplateSelection.Compatible(candidate.Id,
+            List<MusicInfo> compatible = Templates.FindAll(candidate => TemplateSelection.Compatible(candidate.Id,
                 candidate.CueSheetName, (int)candidate.DataType, (int)candidate.ThirdPlayType,
                 (int)info.DataType, (int)info.ThirdPlayType));
             MusicInfo selected = compatible[TemplateSelection.ChooseIndex(compatible.Count, System.Random.Shared.Next)];

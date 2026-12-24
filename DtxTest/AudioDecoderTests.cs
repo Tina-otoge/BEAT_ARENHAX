@@ -6,6 +6,9 @@ using NAudio.Wave;
 
 internal static class AudioDecoderTests
 {
+    internal static double DurationMs(string path) =>
+        AudioDecoder.TryGetDurationMs(path, out double milliseconds, out Exception error) ? milliseconds : throw error;
+
     public static int VerifyFolder(string folder)
     {
         if (File.Exists(folder))
@@ -16,10 +19,10 @@ internal static class AudioDecoderTests
             AudioBuffer mixed = AudioDecoder.Decode(folder, 48000);
             if (native.Frames == 0 || mixed.Frames == 0 || !mixed.Data.All(float.IsFinite)
                 || !mixed.Data.Any(value => value != 0)
-                || Math.Abs(native.Frames * 1000.0 / sampleRate - AudioDecoder.GetDurationMs(folder)) > 0.001)
+                || Math.Abs((native.Frames * 1000.0 / sampleRate) - AudioDecoderTests.DurationMs(folder)) > 0.001)
                 throw new InvalidOperationException("WAV sample verification failed: " + folder);
             Console.WriteLine($"{folder}: {native.Frames} frames at {sampleRate} Hz, "
-                + $"{mixed.Frames} mixer frames, peak {mixed.Data.Max(value => Math.Abs(value)):0.0000}");
+                + $"{mixed.Frames} mixer frames, peak {mixed.Data.Max(Math.Abs):0.0000}");
             return 0;
         }
         string[] paths = Directory.GetFiles(folder, "*.xa");
@@ -32,10 +35,10 @@ internal static class AudioDecoderTests
             AudioBuffer mixed = AudioDecoder.Decode(path, 48000);
             if (native.Frames == 0 || mixed.Frames == 0 || !mixed.Data.All(float.IsFinite)
                 || !mixed.Data.Any(value => value != 0)
-                || Math.Abs(native.Frames * 1000.0 / rate - AudioDecoder.GetDurationMs(path)) > 0.001)
+                || Math.Abs((native.Frames * 1000.0 / rate) - AudioDecoderTests.DurationMs(path)) > 0.001)
                 throw new InvalidOperationException("XA sample verification failed: " + path);
             Console.WriteLine($"{Path.GetFileName(path)}: {native.Frames} frames at {rate} Hz, "
-                + $"{mixed.Frames} mixer frames, peak {mixed.Data.Max(value => Math.Abs(value)):0.0000}");
+                + $"{mixed.Frames} mixer frames, peak {mixed.Data.Max(Math.Abs):0.0000}");
         }
         Console.WriteLine($"Verified {paths.Length} XA samples");
         return 0;
@@ -48,46 +51,46 @@ internal static class AudioDecoderTests
         try
         {
             foreach (int bits in new[] { 4, 6, 8 })
-            foreach (int channels in new[] { 1, 2 })
-            {
-                byte[] fixture = Fixture(bits, channels);
-                File.WriteAllBytes(path, fixture);
-                using XaSampleProvider provider = new(path);
-                float[] data = new float[61 * channels];
-                int filled = 0;
-                while (filled < data.Length)
+                foreach (int channels in new[] { 1, 2 })
                 {
-                    int read = provider.Read(data, filled, Math.Min(7 * channels, data.Length - filled));
-                    if (read == 0) throw new InvalidOperationException("XA ended early");
-                    filled += read;
+                    byte[] fixture = Fixture(bits, channels);
+                    File.WriteAllBytes(path, fixture);
+                    using XaSampleProvider provider = new(path);
+                    float[] data = new float[61 * channels];
+                    int filled = 0;
+                    while (filled < data.Length)
+                    {
+                        int read = provider.Read(data, filled, Math.Min(7 * channels, data.Length - filled));
+                        if (read == 0) throw new InvalidOperationException("XA ended early");
+                        filled += read;
+                    }
+                    if (provider.Read(new float[channels], 0, channels) != 0)
+                        throw new InvalidOperationException("XA padding was exposed");
+                    for (int frame = 0; frame < 61; frame++)
+                        for (int channel = 0; channel < channels; channel++)
+                        {
+                            float expected = (frame % 2 == 0 ? 1 : -1) * (channel == 0 ? 1 : 2) / (float)(1 << (bits - 1));
+                            if (data[(frame * channels) + channel] != expected)
+                                throw new InvalidOperationException("XA residual/channel decoding failed");
+                        }
+                    provider.Seek(TimeSpan.FromSeconds(35.0 / 32000));
+                    float[] tail = new float[26 * channels];
+                    if (provider.Read(tail, 0, tail.Length) != tail.Length || !tail.SequenceEqual(data.Skip(35 * channels)))
+                        throw new InvalidOperationException("XA seek failed");
+                    if (Math.Abs(AudioDecoderTests.DurationMs(path) - (61.0 / 32)) > 0.0001)
+                        throw new InvalidOperationException("XA duration failed");
+                    AudioBuffer stereo = AudioDecoder.Decode(path, 32000);
+                    if (stereo.Frames != 61 || stereo.Data[0] != data[0]
+                        || stereo.Data[1] != data[channels == 1 ? 0 : 1])
+                        throw new InvalidOperationException("XA stereo conversion failed");
+                    AudioBuffer slice = AudioDecoder.Decode(path, 32000, 35.0 / 32000, 10.0 / 32000);
+                    if (slice.Frames != 10 || slice.Data[0] != data[35 * channels])
+                        throw new InvalidOperationException("XA partial decode failed");
+                    AudioBuffer resampled = AudioDecoder.Decode(path, 48000);
+                    if (resampled.Frames == 0 || !resampled.Data.All(float.IsFinite)
+                        || !resampled.Data.Any(value => value != 0))
+                        throw new InvalidOperationException("XA resampling failed");
                 }
-                if (provider.Read(new float[channels], 0, channels) != 0)
-                    throw new InvalidOperationException("XA padding was exposed");
-                for (int frame = 0; frame < 61; frame++)
-                for (int channel = 0; channel < channels; channel++)
-                {
-                    float expected = (frame % 2 == 0 ? 1 : -1) * (channel == 0 ? 1 : 2) / (float)(1 << (bits - 1));
-                    if (data[frame * channels + channel] != expected)
-                        throw new InvalidOperationException("XA residual/channel decoding failed");
-                }
-                provider.Seek(TimeSpan.FromSeconds(35.0 / 32000));
-                float[] tail = new float[26 * channels];
-                if (provider.Read(tail, 0, tail.Length) != tail.Length || !tail.SequenceEqual(data.Skip(35 * channels)))
-                    throw new InvalidOperationException("XA seek failed");
-                if (Math.Abs(AudioDecoder.GetDurationMs(path) - 61.0 / 32) > 0.0001)
-                    throw new InvalidOperationException("XA duration failed");
-                AudioBuffer stereo = AudioDecoder.Decode(path, 32000);
-                if (stereo.Frames != 61 || stereo.Data[0] != data[0]
-                    || stereo.Data[1] != data[channels == 1 ? 0 : 1])
-                    throw new InvalidOperationException("XA stereo conversion failed");
-                AudioBuffer slice = AudioDecoder.Decode(path, 32000, 35.0 / 32000, 10.0 / 32000);
-                if (slice.Frames != 10 || slice.Data[0] != data[35 * channels])
-                    throw new InvalidOperationException("XA partial decode failed");
-                AudioBuffer resampled = AudioDecoder.Decode(path, 48000);
-                if (resampled.Frames == 0 || !resampled.Data.All(float.IsFinite)
-                    || !resampled.Data.Any(value => value != 0))
-                    throw new InvalidOperationException("XA resampling failed");
-            }
 
             byte[] predicted = Fixture(8, 2);
             predicted[20] = 1;
@@ -100,9 +103,9 @@ internal static class AudioDecoderTests
             int previous = 1, older = 0;
             for (int frame = 0; frame < 61; frame++)
             {
-                int sample = Math.Clamp((previous * 488 - older * 240) / 256, short.MinValue, short.MaxValue);
+                int sample = Math.Clamp(((previous * 488) - (older * 240)) / 256, short.MinValue, short.MaxValue);
                 if (prediction.Data[frame * 2] != sample / 32768f
-                    || prediction.Data[frame * 2 + 1] != -sample / 32768f)
+                    || prediction.Data[(frame * 2) + 1] != -sample / 32768f)
                     throw new InvalidOperationException("XA history/prediction rounding failed");
                 older = previous;
                 previous = sample;
@@ -113,9 +116,7 @@ internal static class AudioDecoderTests
             foreach (int index in new[] { 0, 4, 8, 12, 14, 15, 32 })
             {
                 byte[] invalid = (byte[])valid.Clone();
-                if (index == 32) invalid[index] = 0x50;
-                else if (index == 8) invalid[index] = 65;
-                else invalid[index] = 0;
+                invalid[index] = index switch { 32 => 0x50, 8 => 65, _ => 0 };
                 if (index == 12) invalid[13] = 0;
                 Reject(path, invalid);
             }
@@ -133,7 +134,7 @@ internal static class AudioDecoderTests
 
     private static byte[] Fixture(int bits, int channels)
     {
-        int blockBytes = bits * 4 + 1;
+        int blockBytes = (bits * 4) + 1;
         using MemoryStream stream = new();
         using BinaryWriter writer = new(stream);
         writer.Write(0x3144574B);
@@ -144,20 +145,20 @@ internal static class AudioDecoderTests
         writer.Write((byte)channels);
         writer.Write(new byte[16]);
         for (int block = 0; block < 2; block++)
-        for (int channel = 0; channel < channels; channel++)
-        {
-            byte[] encoded = new byte[blockBytes];
-            for (int frame = 0; frame < 32; frame++)
+            for (int channel = 0; channel < channels; channel++)
             {
-                int value = (frame % 2 == 0 ? 1 : -1) * (channel + 1) & ((1 << bits) - 1);
-                for (int bit = 0; bit < bits; bit++)
+                byte[] encoded = new byte[blockBytes];
+                for (int frame = 0; frame < 32; frame++)
                 {
-                    int index = frame * bits + bit;
-                    encoded[1 + index / 8] |= (byte)(((value >> (bits - 1 - bit)) & 1) << (7 - index % 8));
+                    int value = ((frame % 2 == 0 ? 1 : -1) * (channel + 1)) & ((1 << bits) - 1);
+                    for (int bit = 0; bit < bits; bit++)
+                    {
+                        int index = (frame * bits) + bit;
+                        encoded[1 + (index / 8)] |= (byte)(((value >> (bits - 1 - bit)) & 1) << (7 - (index % 8)));
+                    }
                 }
+                writer.Write(encoded);
             }
-            writer.Write(encoded);
-        }
         return stream.ToArray();
     }
 

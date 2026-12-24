@@ -6,9 +6,6 @@ namespace BeatArenhax
         internal const float Height = 800f;
         internal const float WorldUnitsPerPixel = 0.002f;
         internal const float BaseDistance = 1.5f;
-
-        internal static float CenterHeight(float scale, float offsetY) =>
-            0.65f + Height * WorldUnitsPerPixel * 0.5f * (scale - 1f) + offsetY;
         internal const float JudgeY = 100f;
         internal const float TravelMs = 1800f;
         internal const int LaneCount = 10;
@@ -23,6 +20,9 @@ namespace BeatArenhax
         internal const int FireFrameMs = 50;
         internal const int JudgeFrameCount = 24;
         internal const int JudgeFrameMs = 14;
+
+        internal static float CenterHeight(float scale, float offsetY) =>
+            0.65f + (Height * WorldUnitsPerPixel * 0.5f * (scale - 1f)) + offsetY;
 
         internal static int AutomaticKey(CustomSongs.ChartNote note) => note.Playable ? -1 : note.Channel switch
         {
@@ -40,14 +40,14 @@ namespace BeatArenhax
         };
 
         internal static byte GrayPixel(byte r, byte g, byte b) =>
-            (byte)((299 * r + 587 * g + 114 * b + 500) / 1000);
+            (byte)(((299 * r) + (587 * g) + (114 * b) + 500) / 1000);
 
         internal static (float X, float Z) Forward(float rightX, float rightZ)
         {
-            float length = System.MathF.Sqrt(rightX * rightX + rightZ * rightZ);
-            if (!float.IsFinite(length) || length < 0.0001f)
-                throw new System.InvalidOperationException("The central drums do not define a horizontal screen direction.");
-            return (-rightZ / length, rightX / length);
+            float length = System.MathF.Sqrt((rightX * rightX) + (rightZ * rightZ));
+            return !float.IsFinite(length) || length < 0.0001f
+                ? throw new System.InvalidOperationException("The central drums do not define a horizontal screen direction.")
+                : ((float X, float Z))(-rightZ / length, rightX / length);
         }
 
         // BEAT ARENA's drum keys are HH, SD, HT, LT, FT, crash, ride, left crash.
@@ -71,8 +71,16 @@ namespace BeatArenhax
 
         internal static int FireRow(int key) => key switch
         {
-            7 => 0, 0 => 1, 1 => 2, RightPedalKey => 3, 2 => 4,
-            3 => 5, 4 => 6, 5 => 7, LeftPedalKey => 8, 6 => 9,
+            7 => 0,
+            0 => 1,
+            1 => 2,
+            RightPedalKey => 3,
+            2 => 4,
+            3 => 5,
+            4 => 6,
+            5 => 7,
+            LeftPedalKey => 8,
+            6 => 9,
             _ => -1,
         };
 
@@ -87,10 +95,10 @@ namespace BeatArenhax
         {
             int peak = System.Math.Max(r, System.Math.Max(g, b));
             if (peak == 0) { a = 0; return; }
-            a = (byte)((a * peak + 127) / 255);
-            r = (byte)((r * 255 + peak / 2) / peak);
-            g = (byte)((g * 255 + peak / 2) / peak);
-            b = (byte)((b * 255 + peak / 2) / peak);
+            a = (byte)(((a * peak) + 127) / 255);
+            r = (byte)(((r * 255) + (peak / 2)) / peak);
+            g = (byte)(((g * 255) + (peak / 2)) / peak);
+            b = (byte)(((b * 255) + (peak / 2)) / peak);
         }
     }
 }

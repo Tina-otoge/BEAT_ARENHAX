@@ -67,16 +67,16 @@ namespace BeatArenhax
 
         private static bool PlayBgm_Pre(string cueName, float volume, SoundPlayerDelegate startCallback, ref PlayInfo __result)
         {
-            if (SongWheelTouchPatches.TryHandOver(cueName, out PlayInfo touchPreview))
-            {
-                __result = touchPreview;
-                Started(startCallback);
-                return false;
-            }
-            if (cueName == null || Plugin.Audio == null || !(cueName.StartsWith("dtx", StringComparison.Ordinal) || cueName == SongDataPatches.TemplateCue + "_bg"))
-                return true;
             try
             {
+                if (SongWheelTouchPatches.TryHandOver(cueName, out PlayInfo touchPreview))
+                {
+                    __result = touchPreview;
+                    Started(startCallback);
+                    return false;
+                }
+                if (cueName == null || Plugin.Audio == null || !(cueName.StartsWith("dtx", StringComparison.Ordinal) || cueName == SongDataPatches.TemplateCue + "_bg"))
+                    return true;
                 if (cueName == FakeBgm)
                 {
                     CustomSong song = Patches.CurrentDrumSong();
@@ -126,8 +126,14 @@ namespace BeatArenhax
         {
             if (cueName != null && cueName.StartsWith(ChartConverter.ChipLabelPrefix, StringComparison.Ordinal))
             {
-                if (Plugin.Audio != null && int.TryParse(cueName[ChartConverter.ChipLabelPrefix.Length..], out int wav))
-                    Plugin.Audio.PlayChip(wav, volume);
+                // The chip cue does not exist in the game's sound banks, so a failed chip stays silent
+                // rather than falling through to the original.
+                try
+                {
+                    if (Plugin.Audio != null && int.TryParse(cueName[ChartConverter.ChipLabelPrefix.Length..], out int wav))
+                        Plugin.Audio.PlayChip(wav, volume);
+                }
+                catch (Exception e) { ErrorLog.Once("Custom chip sound", e); }
                 __result = ChipInfo;
                 return false;
             }
@@ -140,15 +146,20 @@ namespace BeatArenhax
             PlayInfo bgm;
             try { bgm = __instance.m_bgm; } catch { return true; }
             if (!IsFake(bgm, out string kind) || (kind != FakeBgm && kind != FakeFollower)) return true;
-            SequenceBgm.State state = __instance.m_state;
-            if (state == SequenceBgm.State.PLAYING)
+            // The original cannot drive a fake BGM handle, so it is skipped even when this update fails.
+            try
             {
-                if (!InGameTimer.isPaused) __instance.m_frameMusicCount = Math.Max(0, (int)Plugin.Audio.Mixer.SongTimeMs);
+                SequenceBgm.State state = __instance.m_state;
+                if (state == SequenceBgm.State.PLAYING)
+                {
+                    if (!InGameTimer.isPaused) __instance.m_frameMusicCount = Math.Max(0, (int)Plugin.Audio.Mixer.SongTimeMs);
+                }
+                else if (state == SequenceBgm.State.END)
+                {
+                    __instance.m_frameMusicCount += InGameTimer.DeltaMilliSecond;
+                }
             }
-            else if (state == SequenceBgm.State.END)
-            {
-                __instance.m_frameMusicCount += InGameTimer.DeltaMilliSecond;
-            }
+            catch (Exception e) { ErrorLog.Once("Custom song BGM clock", e); }
             return false;
         }
 

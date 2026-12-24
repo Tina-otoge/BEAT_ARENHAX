@@ -6,6 +6,9 @@ namespace BeatArenhax.CustomSongs
 {
     internal sealed class ChartTimeline
     {
+        /// <summary>DTX #STOP lengths count 1/192 units of a quarter note at the current tempo (as converted here).</summary>
+        private const double StopUnitsPerQuarter = 192.0;
+
         internal sealed class Anchor
         {
             public int Tick;
@@ -97,25 +100,11 @@ namespace BeatArenhax.CustomSongs
             foreach (DtxChip chip in chart.Chips)
             {
                 if (chip.Channel == 0x03)
-                {
-                    changes.Add(new TimingChange
-                    {
-                        Measure = chip.Measure + leadInMeasures,
-                        Fraction = chip.Frac,
-                        Bpm = chart.BaseBpm + chip.Value,
-                    });
-                }
+                    AddBpmChange(chart, changes, chip, leadInMeasures, chart.BaseBpm + chip.Value);
                 else if (chip.Channel == 0x08)
                 {
                     if (chart.BpmDefs.TryGetValue(chip.Value, out double bpm))
-                    {
-                        changes.Add(new TimingChange
-                        {
-                            Measure = chip.Measure + leadInMeasures,
-                            Fraction = chip.Frac,
-                            Bpm = chart.BaseBpm + bpm,
-                        });
-                    }
+                        AddBpmChange(chart, changes, chip, leadInMeasures, chart.BaseBpm + bpm);
                     else AddWarning(chart, $"BPM change references undefined BPM{chip.Value:X2}");
                 }
                 else if (chip.Channel == 0x09)
@@ -138,7 +127,9 @@ namespace BeatArenhax.CustomSongs
                     ? left.Fraction.CompareTo(right.Fraction)
                     : left.IsStop.CompareTo(right.IsStop));
 
-            double bpmNow = chart.Bpm > 0 ? chart.Bpm : 120;
+            if (!(chart.Bpm > 0) || double.IsInfinity(chart.Bpm))
+                AddWarning(chart, $"Ignoring invalid #BPM {chart.Bpm.ToString(System.Globalization.CultureInfo.InvariantCulture)}; using 120");
+            double bpmNow = chart.Bpm > 0 && !double.IsInfinity(chart.Bpm) ? chart.Bpm : 120;
             double timeMs = 0;
             int tick = 0;
             int changeIndex = 0;
@@ -174,10 +165,10 @@ namespace BeatArenhax.CustomSongs
                     }
                     else if (change.Stop > 0 && bpmNow > 0)
                     {
-                        int addedTicks = Math.Max(1, (int)Math.Round(change.Stop * ChartConverter.Tpq / 192.0));
+                        int addedTicks = Math.Max(1, (int)Math.Round(change.Stop * ChartConverter.Tpq / StopUnitsPerQuarter));
                         timeline.MeasureStops[measure].Add((fraction, addedTicks));
                         timeline.Anchors.Add(new Anchor { Tick = changeTick, TimeMs = timeMs });
-                        timeMs += change.Stop * 60000.0 / bpmNow / 192.0;
+                        timeMs += change.Stop * 60000.0 / bpmNow / StopUnitsPerQuarter;
                         stopTicks += addedTicks;
                         timeline.Anchors.Add(new Anchor { Tick = changeTick + addedTicks, TimeMs = timeMs });
                     }
@@ -229,6 +220,17 @@ namespace BeatArenhax.CustomSongs
                 return ((int)Math.Round(numerator), denominator);
             }
             return (Math.Clamp((int)Math.Round(measureMult * 64), 1, 255), 64);
+        }
+
+        // A tempo of zero, a negative tempo or NaN would make every later time infinite or NaN; keep the previous tempo.
+        private static void AddBpmChange(DtxChart chart, List<TimingChange> changes, DtxChip chip, int leadInMeasures, double bpm)
+        {
+            if (!(bpm > 0) || double.IsInfinity(bpm))
+            {
+                AddWarning(chart, $"Ignoring invalid BPM {bpm.ToString(System.Globalization.CultureInfo.InvariantCulture)} at measure {chip.Measure:D3}");
+                return;
+            }
+            changes.Add(new TimingChange { Measure = chip.Measure + leadInMeasures, Fraction = chip.Frac, Bpm = bpm });
         }
 
         private static void AddWarning(DtxChart chart, string message)

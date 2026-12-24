@@ -40,6 +40,14 @@ namespace BeatArenhax
         public int MinimumTimeBeforeFirstNoteMs = 2500;
         public PedalBinding LeftPedal = PedalBinding.Parse("", "", "");
         public PedalBinding RightPedal = PedalBinding.Parse("", "", "");
+        public bool LeftPedalEnable = true;
+        public bool RightPedalEnable = true;
+
+        // A pedal is playable only when enabled and a binding exists; otherwise its
+        // notes play automatically.
+        public bool LeftPedalActive => LeftPedalEnable && LeftPedal.Enabled;
+        public bool RightPedalActive => RightPedalEnable && RightPedal.Enabled;
+
         public float MasterVolume = 1.0f;
         public float BgmVolume = 1.0f;
         public float DrumVolume = 1.0f;
@@ -58,10 +66,12 @@ namespace BeatArenhax
         public bool SkipPreGameGesture = false;
         public bool GrabWithoutWait = true;
         public bool GrabWithoutVibration = true;
+        public bool ShowSongPanelInFrontByDefault = true;
         public bool MoveResultMenuToTheSide = true;
         public bool ShowDifficultyOnResultScreen = true;
         public bool DisplayFastSlow = true;
         public bool DisplayFastSlowOnPerfects = false;
+        public bool VirtualScreenEnable = false;
         public string VirtualScreen = "";
         public float VirtualScreenScale = 1f;
         public float VirtualScreenOffsetY = 0f;
@@ -76,8 +86,8 @@ namespace BeatArenhax
         public SpectatorCamera SpectatorCamera = SpectatorCamera.ThirdPerson;
         public bool SpectatorThirdPersonKeyboardMouseControl = true;
         public bool SpectatorCinematicGameplay = false;
-        public CinematicShot[] SpectatorCinematicCameraTypes = CinematicCameraDirector.ParseTypes("");
-        public bool SpectatorSongInfo = true;
+        public CinematicShot[] SpectatorCinematicCameraTypes = Enum.GetValues<CinematicShot>();
+        public bool SpectatorOverlay = true;
         public bool SpectatorCustomTitle = true;
         public bool SpectatorShowVirtualScreen = false;
         public int SpectatorWidth = 1024;
@@ -95,465 +105,536 @@ namespace BeatArenhax
         public bool BackgroundJacketDecoding = true;
         public bool PlayerInfoOnlyPlayedCustomSongs = true;
         public bool PlayerInfoHideCustomSongs = false;
+        // Master switch for custom avatars. Off = the game's own avatars, no picker, no song panel slots.
+        public bool CustomAvatarsEnable = true;
+        // Custom VRM/glTF avatars, dropped into this folder (relative to the game folder).
+        public string CustomAvatarsPath = "CustomAvatars";
+        // Which custom avatar (file id) is applied to each band slot. Empty = the game's own avatar.
+        // Second/Third are the two band members other than you (guitar and bass in most songs).
+        public string CustomAvatarPlayer = "";
+        public string CustomAvatarSecond = "";
+        public string CustomAvatarThird = "";
 
-        internal static readonly string DefaultIni = string.Join(Environment.NewLine,
-        [
-            "; Generated using version " + BuildInfo.Version + ", if you are running a different version, read the changelog to review any change in the config file format",
-            "",
-            "[CustomSongs]",
-            "; Custom songs folder, recursively scanned for DTX charts",
-            "Path=DTXFiles",
-            "; Replaces stage animations with DTX videos",
-            "LoadVideos=1",
-            "; Makes the center video less bright",
-            "CenterVideoDim=0.75",
-            "; Replaces level display for custom chart to support decimal notation",
-            "DecimalNotation=1",
-            "; Displays the DTX folder name from which each chart is from at multiple locations in the UI",
-            "DisplayFolderName=1",
-            "; Hold a collection tile for 300 ms to filter using the vanilla picker; swipe vertically to scroll.",
-            "DisplayFolderPicker=1",
-            "; Vanilla song template to use as a base, affects stage environment (penlights, colors,",
-            "; animations, band members, and other stage elements)",
-            "; Empty = random",
-            "; DTX videos can replace the stage animations.",
-            "TemplateSong=",
-            "; First music id used for custom songs, to avoid collisions with originals.",
-            "FirstSongId=5000",
-            "",
-            "; We support up to 4 difficulties for now, use this to select between the bottom",
-            "; 4 or the top 4",
-            "DifficultiesCut=easiest",
-            "; Values = easiest, hardest",
-            "; Minimum gap between notes on the same pad",
-            "MinNoteGapMs=0",
-            "; Same but only for Beginner charts",
-            "BeginnerMinNoteGapMs=0",
-            "; Keep only eighth-note grid hits in every Beginner chart; other hits play automatically.",
-            "BeginnerOnlyEightNotes=false",
-            "; Ride cymbal goes to the right cymbal pad (false = played automatically)",
-            "RideOnRightCymbal=true",
-            "",
-            "MinimumTimeBeforeFirstNoteMs=2500",
-            "",
-            "[Pedals]",
-            "; Add pedal support for custom songs; empty bindings play notes automatically.",
-            "; Valid keys: a, b, c, ..., z, 0, 1, ..., 9, space, enter, arrows, F1-F12, modifiers.",
-            "LeftPedalKey=",
-            "; Valid buttons: 1...20 or A, B, X, Y, LB, RB, Back, Start, LS, RS.",
-            "LeftPedalButton=",
-            "; Valid MIDI notes: 0-127 on any channel/device; positive-velocity Note On.",
-            "LeftPedalMIDI=",
-            "RightPedalKey=",
-            "RightPedalButton=",
-            "RightPedalMIDI=",
-            "",
-            "[Audio]",
-            "MasterVolume=1",
-            "BgmVolume=1",
-            "DrumVolume=1",
-            "; WASAPI buffer. Lower = more responsive hit sounds, too low = crackles.",
-            "AudioLatencyMs=40",
-            "; Positive values make the notes arrive later relative to the music.",
-            "AudioOffsetMs=0",
-            "",
-            "[Game]",
-            "; Changes the opacity of the background panel during gameplay, the one under the",
-            "; judges and combo count. Turn it to 0 for better view of background videos.",
-            "GameplayPanelOpacity=1",
-            "; In case the drum stool is not properly aligned with your butt",
-            "; Negative value = lower position",
-            "StoolHeight=-0.1",
-            "; Positive X = left, negative = right; negative Z = behind you, positive = in front.",
-            "StoolOffsetX=0",
-            "StoolOffsetZ=-0.30",
-            "; Force close the game when a close signal is received",
-            "ForceQuitOnSignal=1",
-            "; Adds a quit button in the main menu",
-            "QuitButton=1",
-            "; Skips the popup that asks you to choose between rebooting or going offline at",
-            "; startup since the servers are down.",
-            "AutoOfflineMode=1",
-            "; Skips the KONAMI / BEAT ARENA logo intro at startup",
-            "SkipTitleScreen=1",
-            "; Skip the caution screen (controller / sitting-down warnings)",
-            "; NOT RECOMMENDED: This drops you into the lobby before objects finish initializing; they flash as they load. Jarring in VR.",
-            "SkipCautionScreen=0",
-            "; Skip the 'make a gesture to each member and start playing' wait before a song.",
-            "SkipPreGameGesture=0",
-            "; Skip the 'send your impression to the members' countdown after a song and go straight to the score.",
-            "SkipPostGameGesture=0",
-            "; Makes you able to grab the song panel immediately, without having to wait for",
-            "; the usual hover activation animation",
-            "GrabWithoutWait=1",
-            "; Disable vibration on this very same panel",
-            "GrabWithoutVibration=1",
-            "; The quit/retry/save menu that appears when a song ends blocks the view of your",
-            "; score result, this patch moves it to the side",
-            "MoveResultMenuToTheSide=1",
-            "; Add the difficulty name and level to the result screen",
-            "ShowDifficultyOnResultScreen=1",
-            "; Add a timing indicator (FAST / SLOW) above the drums",
-            "DisplayFastSlow=1",
-            "; Also show the timing indicator on Perfect hits",
-            "DisplayFastSlowOnPerfects=0",
-            "; Used to be provided by the server",
-            "UnlockAllAvatarParts=1",
-            "; These ones you can get just by playing the game normally",
-            "UnlockCampaignRewards=0",
-            "; Hide all buttons that only work online (\"Members search\", \"Following\", ...)",
-            "HideButtonsUnavailableOffline=1",
-            "; Name shown in game (score boards, replays). Leave empty to use the game's own name.",
-            "PlayerName=",
-            "",
-            "",
-            "[VirtualScreen]",
-            "; When enabled, replaces the 3D note with a flat screen, simulating traditional",
-            "; DTXMania gameplay. Needs a DTXMania skin to work.",
-            "Path=",
-            "; Scale the screen",
-            "Scale=1",
-            "; Positive = moves the screen up, negative = moves it down",
-            "OffsetY=0",
-            "; Bigger number = further away from the player",
-            "DistanceScale=1",
-            "; Lanes background opacity",
-            "BackgroundOpacity=0.9",
-            "; Displays automatic notes (pedals if you didn't bind them)",
-            "ShowAuto=1",
-            "; Displays automatic notes in black and white",
-            "GrayAuto=1",
-            "",
-            "[Spectator]",
-            "; You can customize the desktop window here. These settings do not affect the",
-            "; VR headset view.",
-            "; Places the camera behind the player",
-            "ThirdPerson=1",
-            "; Adds keyboard/mouse controls for the ThirdPerson camera (mouse drag and WASD/ZQSD/arrows).",
-            "ThirdPersonKeyboardMouseControl=1",
-            "; Randomly moves around the stage during gameplay, using presets",
-            "CinematicGameplay=0",
-            "; Allowed values = Standard, ArcUp, ArcDown, High, Low, BackLeft, BackRight,",
-            "; PlayerFirstPerson, NpcFirstPerson.",
-            "CinematicCameraTypes=",
-            "; Show the virtual screen (see section above) in the spectator window.",
-            "; Otherwise, spectators will see the 3D notes, even if the player is using the DTXMania virtual screen.",
-            "ShowVirtualScreen=0",
-            "; Change the desktop spectator window size (default 1024 x 768 pixels).",
-            "Width=1024",
-            "Height=768",
-            "; Adds an overlay with the current song and current judges",
-            "SongInfo=1",
-            "; Set the desktop window title to BEAT ARENA, or include the current song while it is playing.",
-            "CustomTitle=1",
-            "",
-            "[SongSelect]",
-            "; Show song levels and grades on jackets",
-            "ShowStats=1",
-            "; Lay each row on an arc in front of you instead of all around you (rows no",
-            "; longer spin left/right).",
-            "SongWheelForwardOnly=1",
-            "; Width of the arc when using Forward mode. 360 = full circle = vanilla.",
-            "SongWheelForwardArc=120",
-            "; Reopen the song wheel where you left it instead of at the first row",
-            "SongWheelRememberPosition=1",
-            "; Songs per row, when in forward mode, a lower number is better.",
-            "; Vanilla = 9.",
-            "; When using forward mode, 5 is recommended.",
-            "SongWheelColumns=5",
-            "; Expands the circle on which the songs are arranged",
-            "; Bigger value = song wheel spawns further away from the player",
-            "SongWheelRadiusScale=1",
-            "; Bigger value = song wheel spawns further away from the player",
-            "SongWheelDistanceScale=1.2",
-            "; Preview songs by touching their jacket, instead of having to select them.",
-            "SongWheelPlayPreviewByTouching=1",
-            "; How long a song's plate must be touched before the song is selected.",
-            "; Longer values makes it easier to trigger PreviewByTouching without",
-            "; accidentally selecting the song.",
-            "SongWheelTouchSelectTimeMs=600",
-            "; SongWheelTouchSelectTimeMs=300",
-            "",
-            "[Performance]",
-            "; Spawn song wheel items as inactive, mark them active only when shown.",
-            "; On a 1200+ library, sped up loading from 32s to 1s.",
-            "LazySongWheel=1",
-            "; Decode PNG jackets on background threads at startup",
-            "; On a 1200+ library, sped up loading from 7s to 1s.",
-            "BackgroundJacketDecoding=1",
-            "; In the Player Info menu, you can see a list of all songs in the game and your",
-            "; score on it. This option hides custom songs you haven't played yet from this list.",
-            "; The load time for 1200 entries is 20s",
-            "PlayerInfoOnlyPlayedCustomSongs=1",
-            "; Hide all custom songs from the Player Info menu.",
-            "PlayerInfoHideCustomSongs=0",
-            "",
-        ]) + Environment.NewLine;
+        /// <summary>Values that could not be read, with what was used instead.</summary>
+        public List<string> Warnings { get; } = [];
 
-        internal static void SaveModMenuValues(string path, IReadOnlyList<(string Section, string Key, string Value)> values)
+        internal static readonly string DefaultIni = $"""
+            ; BEAT ARENHAX {BuildInfo.Version}, if you are running a different version, read the changelog to review any change in the config file format
+
+            [CustomSongs]
+            ; Custom songs folder, recursively scanned for DTX charts
+            ; Default = DTXFiles
+            Path=DTXFiles
+
+            ; Replaces stage animations with DTX videos
+            LoadVideos=1
+
+            ; Makes the center video less bright
+            CenterVideoDim=0.75
+
+            ; Replaces level display for custom chart to support decimal notation
+            DecimalNotation=1
+
+            ; Displays the DTX folder name from which each chart is from at multiple
+            ; locations in the UI
+            DisplayFolderName=1
+
+            ; Sub panel displayed when the song wheel is open that allows filtering by
+            ; folder and searching using a keyboard.
+            DisplayFolderPicker=1
+
+            ; Vanilla song template to use as a base, affects stage environment (penlights,
+            ; colors, animations, band members, and other stage elements)
+            ; Empty = random
+            TemplateSong=
+
+            ; First music id used for custom songs, to avoid collisions with originals.
+            FirstSongId=5000
+
+            ; We support up to 4 difficulties for now, use this to select between the bottom
+            ; 4 or the top 4
+            ; Values = easiest, hardest
+            DifficultiesCut=easiest
+
+            ; Minimum gap between notes on the same pad
+            MinNoteGapMs=0
+
+            ; Same but only for Beginner charts
+            BeginnerMinNoteGapMs=0
+
+            ; Keeps only the eighth notes of Beginner charts, other notes are played
+            ; automatically
+            BeginnerOnlyEightNotes=0
+
+            ; Ride cymbal goes to the right cymbal pad (0 = played automatically)
+            RideOnRightCymbal=1
+
+            ; Charts that start earlier than this get empty measures added at the beginning
+            MinimumTimeBeforeFirstNoteMs=2500
+
+
+            [Pedals]
+            ; Add pedal support for custom songs
+
+            ; When all bindings are empty, the notes are played automatically instead
+
+            ; Valid keys: a, b, c, ..., z, 0, 1, ..., 9, space, enter, left, right, up,
+            ; down, F1, F2, ..., F15, left ctrl, right ctrl, left shift, right shift, left alt, right alt,
+            ; mouseleft, mouseright, mousemiddle, mouse3, mouse4, mouse5, mouse6
+
+            ; Valid buttons: 1...20 or A, B, X, Y, LB, RB, Back, Start, LS, RS.
+
+            ; Valid MIDI notes: 0-127 on any channel/device; positive-velocity Note On.
+
+            ; Enable=0 plays the pedal automatically, even if it has a binding
+
+            LeftPedalEnable=1
+            LeftPedalKey=
+            LeftPedalButton=
+            LeftPedalMIDI=
+
+            RightPedalEnable=1
+            RightPedalKey=
+            RightPedalButton=
+            RightPedalMIDI=
+
+
+            [Audio]
+            ; The mod adds a custom audio engine to be able to play DTX charts audio,
+            ; including the various formats and multiple audio channels.
+            ; 1 = unchanged, up to 4
+            MasterVolume=1
+            BgmVolume=1
+            DrumVolume=1
+
+            ; WASAPI buffer. Lower = more responsive hit sounds, too low = crackles.
+            AudioLatencyMs=40
+
+            ; Positive values make the notes arrive later relative to the music.
+            AudioOffsetMs=0
+
+
+            [Game]
+            ; Name shown in game (score boards, replays). Leave empty to use the game's own name.
+            ; Default =
+            PlayerName=
+
+            ; Used to be provided by the server
+            UnlockAllAvatarParts=1
+
+            ; These ones you can get just by playing the game normally
+            UnlockCampaignRewards=0
+
+            ; Adds a quit button in the main menu
+            QuitButton=1
+
+            ; Skips the popup that asks you to choose between rebooting or going offline at
+            ; startup since the servers are down.
+            AutoOfflineMode=1
+
+            ; Skips the KONAMI / BEAT ARENA logo intro at startup
+            SkipTitleScreen=1
+
+            ; Add a timing indicator (FAST / SLOW) above the drums
+            DisplayFastSlow=1
+            DisplayFastSlowOnPerfects=0
+
+            ; Makes you able to grab the song panel immediately, without having to wait for
+            ; the usual hover activation animation
+            GrabWithoutWait=1
+
+            ; Disable vibration on this very same panel
+            GrabWithoutVibration=1
+
+            ; The grabbable song panel (where you pick the difficulty) spawns to your left by
+            ; default; this places it directly in front of you instead. Dragging still works
+            ; and stays put for that lobby session.
+            ShowSongPanelInFrontByDefault=1
+
+            ; The quit/retry/save menu that appears when a song ends blocks the view of your
+            ; score result, this patch moves it to the side
+            MoveResultMenuToTheSide=1
+
+            ; Add the difficulty name and level to the result screen
+            ShowDifficultyOnResultScreen=1
+
+            ; Hide all buttons that only work online ("Members search", "Following", ...)
+            HideButtonsUnavailableOffline=1
+
+            ; Changes the opacity of the background panel during gameplay, the one under the
+            ; judges and combo count. Turn it to 0 for better view of background videos.
+            GameplayPanelOpacity=1
+
+            ; In case the drum stool is not properly aligned with your butt
+            ; Negative value = lower position
+            StoolHeight=-0.1
+            ; Positive = left, negative = right
+            StoolOffsetX=0
+            ; Negative = more behind you, positive = more in front of you
+            StoolOffsetZ=-0.3
+
+            ; Skip the caution screen (controller / sitting-down warnings)
+            ; NOT RECOMMENDED: This will drop you in the lobby instantly, before objects are
+            ; properly initialized. You will see flashing objects as they load. Jarring in
+            ; VR.
+            SkipCautionScreen=0
+
+            ; Skip the 'make a gesture to each member and start playing' wait before a song.
+            ; Not needed if you disable it in the main game options instead.
+            SkipPreGameGesture=0
+
+            ; Skip the 'send your impression to the members' countdown after a song and go
+            ; straight to the score.
+            ; Not needed if you disable it in the main game options instead.
+            SkipPostGameGesture=0
+
+            ; Force close the game when a close signal is received
+            ForceQuitOnSignal=1
+
+
+            [VirtualScreen]
+            ; When enabled, replaces the 3D note with a flat screen, simulating traditional
+            ; DTXMania gameplay. Needs a DTXMania skin to work. See VirtualScreen.Path.
+            ; Default = 0
+            Enable=0
+
+            ; Path to your DTXMania skin folder, mandatory to enable the virtual screen feature
+            ; Default =
+            Path=
+
+            Scale=1
+
+            ; Positive = moves the screen up, negative = moves it down
+            OffsetY=0
+
+            ; Bigger number = further away from the player
+            DistanceScale=1
+
+            ; Lanes background opacity
+            ; Default = 0.9
+            BackgroundOpacity=0.9
+
+            ; Displays automatic notes (pedals if you didn't bind them)
+            ShowAuto=1
+
+            ; Displays automatic notes in black and white
+            GrayAuto=1
+
+
+            [Spectator]
+            ; You can customize the desktop window here. These settings do not affect the
+            ; VR headset view.
+
+            ; Change the desktop spectator window size
+            ; Default = 1024
+            Width=1024
+            ; Default = 768
+            Height=768
+
+            ; Adds an overlay with the current song and current judges
+            Overlay=1
+
+            ; Set the desktop window title to BEAT ARENA, and include the current song while it is playing.
+            CustomTitle=1
+
+            ; Places the camera behind the player
+            ThirdPerson=1
+
+            ; Adds keyboard/mouse controls for the ThirdPerson camera.
+            ; Left click + drag = rotate
+            ; Right click + drag = Move up and down
+            ; WASD or ZQSD or Arrow keys = Move
+            ; Space = Reset
+            ThirdPersonKeyboardMouseControl=1
+
+            ; Randomly moves around the stage during gameplay, using presets
+            CinematicGameplay=0
+
+            ; Allowed values = Standard, ArcUp, ArcDown, High, Low, BackLeft, BackRight,
+            ; PlayerFirstPerson, NpcFirstPerson
+            ; Separate multiple values with commas.
+            ; Empty = allows all camera types
+            CinematicCameraTypes=
+
+            ; Show the virtual screen (see section above) in the spectator window.
+            ; Otherwise, spectators will see the 3D notes, even if the player is using the
+            ; DTXMania virtual screen instead.
+            ; Default = 0
+            ShowVirtualScreen=0
+
+
+            [SongSelect]
+            ; Show song levels and grades on jackets
+            ShowStats=1
+
+            ; Reopen the song wheel where you left it instead of at the first row
+            SongWheelRememberPosition=1
+
+            ; Preview songs by touching their jacket, instead of having to select them.
+            SongWheelPlayPreviewByTouching=1
+
+            ; How long a song's plate must be touched before the song is selected.
+            ; Longer values makes it easier to trigger PreviewByTouching without
+            ; accidentally selecting the song.
+            ; Vanilla = 300
+            SongWheelTouchSelectTimeMs=600
+
+            ; Lay each row on an arc in front of you instead of all around you (rows no
+            ; longer spin left/right).
+            SongWheelForwardOnly=1
+
+            ; Width of the arc when using Forward mode. 360 = full circle = vanilla.
+            SongWheelForwardArc=120
+
+            ; Songs per row, when in forward mode, a lower number is better.
+            ; Vanilla = 9.
+            SongWheelColumns=5
+
+            ; Expands the circle on which the songs are arranged
+            SongWheelRadiusScale=1
+
+            ; Bigger value = song wheel spawns further away from the player
+            SongWheelDistanceScale=1.2
+
+
+            [Performance]
+            ; Big libraries cause the games to be slow to load. These patches have no known
+            ; negative side effects, so it is recommended to keep them all enabled, no
+            ; matter the size of your song library.
+
+            ; Spawn song wheel items as inactive, mark them active only when shown.
+            ; On a 1200+ library, sped up loading from 32s to 1s.
+            LazySongWheel=1
+
+            ; Decode PNG jackets on background threads at startup.
+            ; On a 1200+ library, sped up loading from 7s to 1s.
+            BackgroundJacketDecoding=1
+
+            ; In the main menu, there is a "Player Info" button that shows you your score on
+            ; every song in the game. This setting restricts the custom songs that appears
+            ; there to only the ones you have played.
+            ; On a 1200+ library, the cost of loading the entire list was 20s.
+            PlayerInfoOnlyPlayedCustomSongs=1
+
+            ; Affects the same list, but removes all custom songs instead, no matter if you
+            ; have played them or not.
+            PlayerInfoHideCustomSongs=0
+
+
+            [CustomAvatars]
+            ; When disabled, the game's own avatars are used: no custom avatars are
+            ; applied, and no avatar menus or song panel slots are added. Needs a restart.
+            ; Default = 1
+            Enable=1
+
+            ; Drop .vrm (VRM 0.x/1.0), .glb (glTF 2.0 binary) or .fbx (binary or ASCII) avatars into
+            ; this folder, relative to the game folder. They appear in the lobby under Main menu >
+            ; Switch avatar > Custom, and can be assigned to the guitar and bass players from
+            ; the song panel.
+            Path=CustomAvatars
+
+            ; Applied avatar files (relative to the folder above). Empty = the game's own avatar.
+            ; Player = you. Second/Third = the two band members other than you (the guitar and bass
+            ; player in most songs). Assign them by touching their plate on the song panel.
+            Player=
+            Second=
+            Third=
+
+            """.ReplaceLineEndings();
+
+        private delegate bool TryParse<T>(string text, out T value);
+
+        private static HashSet<string> KnownKeys()
         {
-            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("An ini path is required.", nameof(path));
-            if (values == null) throw new ArgumentNullException(nameof(values));
-            if (!File.Exists(path)) throw new FileNotFoundException("The settings ini was not found.", path);
-
-            string original = File.ReadAllText(path);
-            string newline = original.Contains("\r\n", StringComparison.Ordinal) ? "\r\n"
-                : original.Contains('\r') ? "\r" : "\n";
-            bool hasFinalNewline = original.EndsWith("\n", StringComparison.Ordinal)
-                || original.EndsWith("\r", StringComparison.Ordinal);
-            List<string> lines = [];
-            using (StringReader reader = new(original))
-            {
-                string line;
-                while ((line = reader.ReadLine()) != null) lines.Add(line);
-            }
-
-            foreach ((string section, string key, string value) in values)
-            {
-                if (string.IsNullOrWhiteSpace(section) || string.IsNullOrWhiteSpace(key)
-                    || value == null || value.Contains('\r') || value.Contains('\n'))
-                    throw new ArgumentException("Invalid mod setting entry.");
-
-                int sectionStart = FindSection(lines, section);
-                if (sectionStart < 0)
-                {
-                    if (lines.Count > 0 && !string.IsNullOrWhiteSpace(lines[^1])) lines.Add("");
-                    lines.Add($"[{section}]");
-                    sectionStart = lines.Count - 1;
-                }
-
-                int sectionEnd = sectionStart + 1;
-                while (sectionEnd < lines.Count && !IsSectionHeader(lines[sectionEnd])) sectionEnd++;
-                int found = 0;
-                for (int i = sectionStart + 1; i < sectionEnd; i++)
-                {
-                    string line = lines[i];
-                    int equals = line.IndexOf('=');
-                    if (equals <= 0 || !line[..equals].Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) continue;
-                    lines[i] = ReplaceIniValue(line, equals, value);
-                    found++;
-                }
-
-                if (found == 0)
-                {
-                    int insertAt = sectionEnd;
-                    while (insertAt > sectionStart + 1 && string.IsNullOrWhiteSpace(lines[insertAt - 1])) insertAt--;
-                    lines.Insert(insertAt, $"{key}={value}");
-                }
-            }
-
-            string updated = string.Join(newline, lines);
-            if (hasFinalNewline) updated += newline;
-            string fullPath = Path.GetFullPath(path);
-            string temporaryPath = fullPath + ".tmp-" + Guid.NewGuid().ToString("N");
-            try
-            {
-                File.WriteAllText(temporaryPath, updated, new UTF8Encoding(false));
-                File.Move(temporaryPath, fullPath, true);
-            }
-            finally
-            {
-                if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
-            }
-
-            static int FindSection(List<string> source, string section)
-            {
-                string header = $"[{section}]";
-                for (int i = 0; i < source.Count; i++)
-                    if (source[i].Trim().Equals(header, StringComparison.OrdinalIgnoreCase)) return i;
-                return -1;
-            }
-
-            static bool IsSectionHeader(string line)
-            {
-                string trimmed = line.Trim();
-                return trimmed.Length >= 3 && trimmed[0] == '[' && trimmed[^1] == ']';
-            }
-
-            static string ReplaceIniValue(string line, int equals, string value)
-            {
-                string tail = line[(equals + 1)..];
-                int commentIndex = tail.IndexOfAny(new[] { ';', '#' });
-                string valueAndSpacing = commentIndex >= 0 ? tail[..commentIndex] : tail;
-                int leading = valueAndSpacing.Length - valueAndSpacing.TrimStart().Length;
-                int trailing = valueAndSpacing.Length;
-                while (trailing > leading && char.IsWhiteSpace(valueAndSpacing[trailing - 1])) trailing--;
-                string suffix = valueAndSpacing[trailing..] + (commentIndex >= 0 ? tail[commentIndex..] : "");
-                return line[..(equals + 1)] + valueAndSpacing[..leading] + value + suffix;
-            }
+            using MemoryStream ini = new(Encoding.UTF8.GetBytes(DefaultIni));
+            HashSet<string> keys = new(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, string> entry in new ConfigurationBuilder().AddIniStream(ini).Build().AsEnumerable())
+                if (entry.Value != null) _ = keys.Add(entry.Key);
+            return keys;
         }
 
-        public static Settings LoadOrCreate(string path)
+        /// <param name="path">The ini, created with the defaults when it does not exist.</param>
+        /// <param name="overrides">Values used instead of the ini's for this session; never written to the ini.</param>
+        public static Settings LoadOrCreate(string path, IReadOnlyList<(string Section, string Key, string Value)> overrides = null)
         {
             Settings s = new();
-            if (!File.Exists(path))
+            if (!File.Exists(path)) File.WriteAllText(path, DefaultIni, new UTF8Encoding(false));
+            Dictionary<string, string> overridden = new(StringComparer.OrdinalIgnoreCase);
+            if (overrides is { Count: > 0 })
             {
-                File.WriteAllText(path, DefaultIni, new UTF8Encoding(false));
-                return s;
+                HashSet<string> known = KnownKeys();
+                foreach ((string section, string key, string value) in overrides)
+                    if (known.Contains($"{section}:{key}")) overridden[$"{section}:{key}"] = value;
+                    else s.Warnings.Add($"Setting override ignored: there is no [{section}] {key}.");
             }
             IConfiguration configuration = new ConfigurationBuilder()
                 .AddIniFile(path, optional: false, reloadOnChange: false)
+                .AddInMemoryCollection(overridden)
                 .Build();
+
             string Get(string section, string key, string defaultValue)
             {
                 string value = configuration[$"{section}:{key}"];
                 return !string.IsNullOrEmpty(value) ? value : defaultValue;
             }
 
-            int GetI(string section, string key, int defaultValue, string legacyKey = "")
+            // Missing or empty = default. An invalid value also uses the default, and its line in the ini is replaced below.
+            List<(string Section, string Key, string Value)> invalid = [];
+            T Read<T>(string section, string key, T defaultValue, string defaultText, string expected, TryParse<T> tryParse)
             {
-                string fallback = legacyKey.Length == 0 ? "" : Get(section, legacyKey, "");
-                return int.TryParse(Get(section, key, fallback), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)
-                    ? value
-                    : defaultValue;
+                string text = Get(section, key, "");
+                if (text.Length == 0) return defaultValue;
+                if (tryParse(text, out T value)) return value;
+                s.Warnings.Add($"[{section}] {key}={text} is invalid (expected {expected}); using the default: {key}={defaultText}");
+                if (!overridden.ContainsKey($"{section}:{key}")) invalid.Add((section, key, defaultText));
+                return defaultValue;
             }
 
-            float GetF(string section, string key, float defaultValue)
+            // Numbers outside the range are clamped.
+            int GetInt(string section, string key, int defaultValue, int minimum, int maximum)
             {
-                return float.TryParse(Get(section, key, ""), NumberStyles.Float, CultureInfo.InvariantCulture, out float value)
-                    ? value
-                    : defaultValue;
+                return Math.Clamp(
+                    Read(section, key, defaultValue, defaultValue.ToString(CultureInfo.InvariantCulture), $"a whole number from {minimum} to {maximum}",
+                        (text, out value) => int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)),
+                    minimum, maximum);
             }
 
-            bool GetB(string section, string key, bool defaultValue, string legacyKey = "")
+            float GetFloat(string section, string key, float defaultValue, float minimum, float maximum)
             {
-                string fallback = legacyKey.Length == 0 ? "" : Get(section, legacyKey, "");
-                string value = Get(section, key, fallback).ToLowerInvariant();
-                return value is "1" or "true" or "yes" or "on"
-                    || (value is not "0" and not "false" and not "no" and not "off" && defaultValue);
+                return Math.Clamp(
+                    Read(section, key, defaultValue, defaultValue.ToString(CultureInfo.InvariantCulture),
+                        string.Create(CultureInfo.InvariantCulture, $"a number from {minimum} to {maximum}"),
+                        (text, out value) => float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && float.IsFinite(value)),
+                    minimum, maximum);
             }
-            ChartDifficultyCut GetDifficultyCut(string section, string key, ChartDifficultyCut defaultValue)
+
+            bool GetBool(string section, string key, bool defaultValue)
             {
-                return Get(section, key, defaultValue.ToString()).ToUpperInvariant() switch
-                {
-                    "EASIEST" => ChartDifficultyCut.Easiest,
-                    "HARDEST" => ChartDifficultyCut.Hardest,
-                    _ => throw new FormatException($"Invalid {key} in [{section}] in '{path}': expected easiest or hardest."),
-                };
+                return Read(section, key, defaultValue, defaultValue ? "1" : "0", "0 or 1",
+                    (text, out value) =>
+                    {
+                        value = text.ToLowerInvariant() is "1" or "true" or "yes" or "on";
+                        return value || text.ToLowerInvariant() is "0" or "false" or "no" or "off";
+                    });
             }
+
+            string GetPedal(string key, string expected, Func<string, PedalBinding> parse)
+            {
+                return Read("Pedals", key, "", "", expected,
+                    (text, out value) =>
+                    {
+                        value = text;
+                        try { return parse(text) != null; }
+                        catch (FormatException) { return false; }
+                    });
+            }
+
+            PedalBinding GetPedalBinding(string side)
+            {
+                return PedalBinding.Parse(
+                    GetPedal(side + "PedalKey", "a key or mouse button name", text => PedalBinding.Parse(text, "", "")),
+                    GetPedal(side + "PedalButton", "1 to 20 or a button name", text => PedalBinding.Parse("", text, "")),
+                    GetPedal(side + "PedalMIDI", "a note from 0 to 127", text => PedalBinding.Parse("", "", text)));
+            }
+
             s.SongPath = Get("CustomSongs", "Path", s.SongPath).Trim('"');
-            s.LoadVideos = GetB("CustomSongs", "LoadVideos", s.LoadVideos);
-            float GetUnitFloat(string section, string key, float fallback)
-            {
-                string text = configuration[$"{section}:{key}"];
-                if (text == null) return fallback;
-                if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
-                    throw new FormatException($"Invalid {key} in [{section}] in '{path}': expected a finite number from 0 to 1.");
-                return Math.Clamp(value, 0f, 1f);
-            }
-            s.CenterVideoDim = GetUnitFloat("CustomSongs", "CenterVideoDim", s.CenterVideoDim);
-            s.GameplayPanelOpacity = GetUnitFloat("Game", "GameplayPanelOpacity", s.GameplayPanelOpacity);
-            s.DecimalNotation = GetB("CustomSongs", "DecimalNotation", s.DecimalNotation);
-            s.DisplayFolderName = GetB("CustomSongs", "DisplayFolderName", s.DisplayFolderName);
-            s.DisplayFolderPicker = GetB("CustomSongs", "DisplayFolderPicker", s.DisplayFolderPicker);
+            s.LoadVideos = GetBool("CustomSongs", "LoadVideos", s.LoadVideos);
+            s.CenterVideoDim = GetFloat("CustomSongs", "CenterVideoDim", s.CenterVideoDim, 0f, 1f);
+            s.GameplayPanelOpacity = GetFloat("Game", "GameplayPanelOpacity", s.GameplayPanelOpacity, 0f, 1f);
+            s.DecimalNotation = GetBool("CustomSongs", "DecimalNotation", s.DecimalNotation);
+            s.DisplayFolderName = GetBool("CustomSongs", "DisplayFolderName", s.DisplayFolderName);
+            s.DisplayFolderPicker = GetBool("CustomSongs", "DisplayFolderPicker", s.DisplayFolderPicker);
             s.TemplateSong = (configuration["CustomSongs:TemplateSong"] ?? s.TemplateSong).Trim();
-            s.FirstSongId = Math.Clamp(GetI("CustomSongs", "FirstSongId", s.FirstSongId), 100, 7000);
-            s.DifficultiesCut = GetDifficultyCut("CustomSongs", "DifficultiesCut", s.DifficultiesCut);
-            s.MinNoteGapMs = Math.Clamp(GetI("CustomSongs", "MinNoteGapMs", s.MinNoteGapMs), 0, 1000);
-            s.BeginnerMinNoteGapMs = Math.Clamp(GetI("CustomSongs", "BeginnerMinNoteGapMs",
-                s.BeginnerMinNoteGapMs, "CasualMinNoteGapMs"), 0, 2000);
-            s.BeginnerOnlyEightNotes = GetB("CustomSongs", "BeginnerOnlyEightNotes",
-                s.BeginnerOnlyEightNotes, "CasualOnlyEighthNotes");
-            s.RideOnRightCymbal = GetB("CustomSongs", "RideOnRightCymbal", s.RideOnRightCymbal);
-            s.MinimumTimeBeforeFirstNoteMs = Math.Clamp(GetI("CustomSongs", "MinimumTimeBeforeFirstNoteMs", s.MinimumTimeBeforeFirstNoteMs), 0, 10000);
-            try
-            {
-                s.LeftPedal = PedalBinding.Parse(Get("Pedals", "LeftPedalKey", ""),
-                    Get("Pedals", "LeftPedalButton", ""), Get("Pedals", "LeftPedalMIDI", ""));
-                s.RightPedal = PedalBinding.Parse(Get("Pedals", "RightPedalKey", ""),
-                    Get("Pedals", "RightPedalButton", ""), Get("Pedals", "RightPedalMIDI", ""));
-            }
-            catch (FormatException e)
-            {
-                throw new FormatException($"Invalid [Pedals] binding in '{path}': {e.Message}", e);
-            }
-            s.MasterVolume = Math.Clamp(GetF("Audio", "MasterVolume", s.MasterVolume), 0f, 4f);
-            s.BgmVolume = Math.Clamp(GetF("Audio", "BgmVolume", s.BgmVolume), 0f, 4f);
-            s.DrumVolume = Math.Clamp(GetF("Audio", "DrumVolume", s.DrumVolume), 0f, 4f);
-            s.AudioLatencyMs = Math.Clamp(GetI("Audio", "AudioLatencyMs", s.AudioLatencyMs), 10, 300);
-            s.AudioOffsetMs = Math.Clamp(GetI("Audio", "AudioOffsetMs", s.AudioOffsetMs), -500, 500);
-            s.ForceQuitOnSignal = GetB("Game", "ForceQuitOnSignal", s.ForceQuitOnSignal);
-            s.QuitButton = GetB("Game", "QuitButton", s.QuitButton);
-            float GetStoolOffset(string key, float fallback)
-            {
-                string text = configuration[$"Game:{key}"];
-                if (text == null) return fallback;
-                if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
-                    throw new FormatException($"Invalid {key} in [Game] in '{path}': expected a finite number from -0.5 to 0.5 metres.");
-                return Math.Clamp(value, -0.5f, 0.5f);
-            }
-            s.StoolHeight = GetStoolOffset("StoolHeight", s.StoolHeight);
-            s.StoolOffsetX = GetStoolOffset("StoolOffsetX", s.StoolOffsetX);
-            s.StoolOffsetZ = GetStoolOffset("StoolOffsetZ", s.StoolOffsetZ);
-            s.AutoOfflineMode = GetB("Game", "AutoOfflineMode", s.AutoOfflineMode);
-            s.SkipTitleScreen = GetB("Game", "SkipTitleScreen", s.SkipTitleScreen);
-            s.SkipCautionScreen = GetB("Game", "SkipCautionScreen", s.SkipCautionScreen);
-            s.SkipPostGameGesture = GetB("Game", "SkipPostGameGesture", s.SkipPostGameGesture);
-            s.SkipPreGameGesture = GetB("Game", "SkipPreGameGesture", s.SkipPreGameGesture);
-            s.GrabWithoutWait = GetB("Game", "GrabWithoutWait", s.GrabWithoutWait);
-            s.GrabWithoutVibration = GetB("Game", "GrabWithoutVibration", s.GrabWithoutVibration);
-            s.MoveResultMenuToTheSide = GetB("Game", "MoveResultMenuToTheSide", s.MoveResultMenuToTheSide);
-            s.ShowDifficultyOnResultScreen = GetB("Game", "ShowDifficultyOnResultScreen", s.ShowDifficultyOnResultScreen);
-            s.DisplayFastSlow = GetB("Game", "DisplayFastSlow", s.DisplayFastSlow);
-            s.DisplayFastSlowOnPerfects = GetB("Game", "DisplayFastSlowOnPerfects", s.DisplayFastSlowOnPerfects);
-            s.VirtualScreen = Get("VirtualScreen", "Path", s.VirtualScreen).Trim().Trim('"');
-            float GetScreenFloat(string key, float fallback, float minimum, float maximum)
-            {
-                string text = configuration[$"VirtualScreen:{key}"];
-                if (text == null) return fallback;
-                if (!float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) || !float.IsFinite(value))
-                    throw new FormatException($"Invalid {key} in [VirtualScreen] in '{path}': expected a finite number from {minimum} to {maximum}.");
-                return Math.Clamp(value, minimum, maximum);
-            }
-            s.VirtualScreenScale = GetScreenFloat("Scale", s.VirtualScreenScale, 0.25f, 4f);
-            s.VirtualScreenOffsetY = GetScreenFloat("OffsetY", s.VirtualScreenOffsetY, -5f, 5f);
-            s.VirtualScreenDistanceScale = GetScreenFloat("DistanceScale", s.VirtualScreenDistanceScale, 0.25f, 4f);
-            s.VirtualScreenBackgroundOpacity = GetUnitFloat("VirtualScreen", "BackgroundOpacity", s.VirtualScreenBackgroundOpacity);
-            s.VirtualScreenShowAuto = GetB("VirtualScreen", "ShowAuto", s.VirtualScreenShowAuto);
-            s.VirtualScreenGrayAuto = GetB("VirtualScreen", "GrayAuto", s.VirtualScreenGrayAuto);
-            s.UnlockAllAvatarParts = GetB("Game", "UnlockAllAvatarParts", s.UnlockAllAvatarParts);
-            s.UnlockCampaignRewards = GetB("Game", "UnlockCampaignRewards", s.UnlockCampaignRewards);
-            s.HideButtonsUnavailableOffline = GetB("Game", "HideButtonsUnavailableOffline", s.HideButtonsUnavailableOffline);
-            s.PlayerName = configuration["Game:PlayerName"] ?? s.PlayerName;
-            if (configuration["Spectator:ThirdPerson"] != null)
-            {
-                s.SpectatorCamera = GetB("Spectator", "ThirdPerson",
-                    s.SpectatorCamera == SpectatorCamera.ThirdPerson)
-                    ? SpectatorCamera.ThirdPerson
-                    : SpectatorCamera.VR;
-            }
-            else if (configuration["Spectator:Camera"] != null)
-            {
-                s.SpectatorCamera = Get("Spectator", "Camera", s.SpectatorCamera.ToString()).ToUpperInvariant() switch
+            s.FirstSongId = GetInt("CustomSongs", "FirstSongId", s.FirstSongId, 100, 7000);
+            s.DifficultiesCut = Read("CustomSongs", "DifficultiesCut", s.DifficultiesCut, "easiest", "easiest or hardest",
+                (text, out value) =>
                 {
-                    "VR" => SpectatorCamera.VR,
-                    "THIRDPERSON" => SpectatorCamera.ThirdPerson,
-                    _ => throw new FormatException($"Invalid legacy Camera in [Spectator] in '{path}': expected VR or ThirdPerson."),
-                };
+                    value = text.Equals("hardest", StringComparison.OrdinalIgnoreCase) ? ChartDifficultyCut.Hardest : ChartDifficultyCut.Easiest;
+                    return value == ChartDifficultyCut.Hardest || text.Equals("easiest", StringComparison.OrdinalIgnoreCase);
+                });
+            s.MinNoteGapMs = GetInt("CustomSongs", "MinNoteGapMs", s.MinNoteGapMs, 0, 1000);
+            s.BeginnerMinNoteGapMs = GetInt("CustomSongs", "BeginnerMinNoteGapMs", s.BeginnerMinNoteGapMs, 0, 2000);
+            s.BeginnerOnlyEightNotes = GetBool("CustomSongs", "BeginnerOnlyEightNotes", s.BeginnerOnlyEightNotes);
+            s.RideOnRightCymbal = GetBool("CustomSongs", "RideOnRightCymbal", s.RideOnRightCymbal);
+            s.MinimumTimeBeforeFirstNoteMs = GetInt("CustomSongs", "MinimumTimeBeforeFirstNoteMs", s.MinimumTimeBeforeFirstNoteMs, 0, 10000);
+            s.LeftPedal = GetPedalBinding("Left");
+            s.RightPedal = GetPedalBinding("Right");
+            s.LeftPedalEnable = GetBool("Pedals", "LeftPedalEnable", s.LeftPedalEnable);
+            s.RightPedalEnable = GetBool("Pedals", "RightPedalEnable", s.RightPedalEnable);
+            s.MasterVolume = GetFloat("Audio", "MasterVolume", s.MasterVolume, 0f, 4f);
+            s.BgmVolume = GetFloat("Audio", "BgmVolume", s.BgmVolume, 0f, 4f);
+            s.DrumVolume = GetFloat("Audio", "DrumVolume", s.DrumVolume, 0f, 4f);
+            s.AudioLatencyMs = GetInt("Audio", "AudioLatencyMs", s.AudioLatencyMs, 10, 300);
+            s.AudioOffsetMs = GetInt("Audio", "AudioOffsetMs", s.AudioOffsetMs, -500, 500);
+            s.ForceQuitOnSignal = GetBool("Game", "ForceQuitOnSignal", s.ForceQuitOnSignal);
+            s.QuitButton = GetBool("Game", "QuitButton", s.QuitButton);
+            s.StoolHeight = GetFloat("Game", "StoolHeight", s.StoolHeight, -0.5f, 0.5f);
+            s.StoolOffsetX = GetFloat("Game", "StoolOffsetX", s.StoolOffsetX, -0.5f, 0.5f);
+            s.StoolOffsetZ = GetFloat("Game", "StoolOffsetZ", s.StoolOffsetZ, -0.5f, 0.5f);
+            s.AutoOfflineMode = GetBool("Game", "AutoOfflineMode", s.AutoOfflineMode);
+            s.SkipTitleScreen = GetBool("Game", "SkipTitleScreen", s.SkipTitleScreen);
+            s.SkipCautionScreen = GetBool("Game", "SkipCautionScreen", s.SkipCautionScreen);
+            s.SkipPostGameGesture = GetBool("Game", "SkipPostGameGesture", s.SkipPostGameGesture);
+            s.SkipPreGameGesture = GetBool("Game", "SkipPreGameGesture", s.SkipPreGameGesture);
+            s.GrabWithoutWait = GetBool("Game", "GrabWithoutWait", s.GrabWithoutWait);
+            s.GrabWithoutVibration = GetBool("Game", "GrabWithoutVibration", s.GrabWithoutVibration);
+            s.ShowSongPanelInFrontByDefault = GetBool("Game", "ShowSongPanelInFrontByDefault", s.ShowSongPanelInFrontByDefault);
+            s.MoveResultMenuToTheSide = GetBool("Game", "MoveResultMenuToTheSide", s.MoveResultMenuToTheSide);
+            s.ShowDifficultyOnResultScreen = GetBool("Game", "ShowDifficultyOnResultScreen", s.ShowDifficultyOnResultScreen);
+            s.DisplayFastSlow = GetBool("Game", "DisplayFastSlow", s.DisplayFastSlow);
+            s.DisplayFastSlowOnPerfects = GetBool("Game", "DisplayFastSlowOnPerfects", s.DisplayFastSlowOnPerfects);
+            s.VirtualScreenEnable = GetBool("VirtualScreen", "Enable", s.VirtualScreenEnable);
+            s.VirtualScreen = Get("VirtualScreen", "Path", s.VirtualScreen).Trim().Trim('"');
+            s.VirtualScreenScale = GetFloat("VirtualScreen", "Scale", s.VirtualScreenScale, 0.25f, 4f);
+            s.VirtualScreenOffsetY = GetFloat("VirtualScreen", "OffsetY", s.VirtualScreenOffsetY, -5f, 5f);
+            s.VirtualScreenDistanceScale = GetFloat("VirtualScreen", "DistanceScale", s.VirtualScreenDistanceScale, 0.25f, 4f);
+            s.VirtualScreenBackgroundOpacity = GetFloat("VirtualScreen", "BackgroundOpacity", s.VirtualScreenBackgroundOpacity, 0f, 1f);
+            s.VirtualScreenShowAuto = GetBool("VirtualScreen", "ShowAuto", s.VirtualScreenShowAuto);
+            s.VirtualScreenGrayAuto = GetBool("VirtualScreen", "GrayAuto", s.VirtualScreenGrayAuto);
+            s.UnlockAllAvatarParts = GetBool("Game", "UnlockAllAvatarParts", s.UnlockAllAvatarParts);
+            s.UnlockCampaignRewards = GetBool("Game", "UnlockCampaignRewards", s.UnlockCampaignRewards);
+            s.HideButtonsUnavailableOffline = GetBool("Game", "HideButtonsUnavailableOffline", s.HideButtonsUnavailableOffline);
+            s.PlayerName = configuration["Game:PlayerName"] ?? s.PlayerName;
+            s.SpectatorCamera = GetBool("Spectator", "ThirdPerson", s.SpectatorCamera == SpectatorCamera.ThirdPerson)
+                ? SpectatorCamera.ThirdPerson
+                : SpectatorCamera.VR;
+            s.SpectatorThirdPersonKeyboardMouseControl = GetBool("Spectator", "ThirdPersonKeyboardMouseControl", s.SpectatorThirdPersonKeyboardMouseControl);
+            s.SpectatorCinematicGameplay = GetBool("Spectator", "CinematicGameplay", s.SpectatorCinematicGameplay);
+            s.SpectatorCinematicCameraTypes = Read<CinematicShot[]>("Spectator", "CinematicCameraTypes", s.SpectatorCinematicCameraTypes, "",
+                "camera types separated by commas", CinematicCameraDirector.TryParseTypes);
+            s.SpectatorOverlay = GetBool("Spectator", "Overlay", s.SpectatorOverlay);
+            s.SpectatorCustomTitle = GetBool("Spectator", "CustomTitle", s.SpectatorCustomTitle);
+            s.SpectatorShowVirtualScreen = GetBool("Spectator", "ShowVirtualScreen", s.SpectatorShowVirtualScreen);
+            s.SpectatorWidth = GetInt("Spectator", "Width", s.SpectatorWidth, 320, 7680);
+            s.SpectatorHeight = GetInt("Spectator", "Height", s.SpectatorHeight, 240, 4320);
+            s.ShowStats = GetBool("SongSelect", "ShowStats", s.ShowStats);
+            s.SongWheelColumns = GetInt("SongSelect", "SongWheelColumns", s.SongWheelColumns, 4, 60);
+            s.SongWheelRadiusScale = GetFloat("SongSelect", "SongWheelRadiusScale", s.SongWheelRadiusScale, 0.5f, 2f);
+            s.SongWheelDistanceScale = GetFloat("SongSelect", "SongWheelDistanceScale", s.SongWheelDistanceScale, 0.5f, 2f / s.SongWheelRadiusScale);
+            s.SongWheelForwardOnly = GetBool("SongSelect", "SongWheelForwardOnly", s.SongWheelForwardOnly);
+            s.SongWheelForwardArc = GetFloat("SongSelect", "SongWheelForwardArc", s.SongWheelForwardArc, 30f, 360f);
+            s.SongWheelRememberPosition = GetBool("SongSelect", "SongWheelRememberPosition", s.SongWheelRememberPosition);
+            s.SongWheelPlayPreviewByTouching = GetBool("SongSelect", "SongWheelPlayPreviewByTouching", s.SongWheelPlayPreviewByTouching);
+            s.SongWheelTouchSelectTimeMs = GetInt("SongSelect", "SongWheelTouchSelectTimeMs", s.SongWheelTouchSelectTimeMs, 300, 5000);
+            s.LazySongWheel = GetBool("Performance", "LazySongWheel", s.LazySongWheel);
+            s.BackgroundJacketDecoding = GetBool("Performance", "BackgroundJacketDecoding", s.BackgroundJacketDecoding);
+            s.PlayerInfoOnlyPlayedCustomSongs = GetBool("Performance", "PlayerInfoOnlyPlayedCustomSongs", s.PlayerInfoOnlyPlayedCustomSongs);
+            s.PlayerInfoHideCustomSongs = GetBool("Performance", "PlayerInfoHideCustomSongs", s.PlayerInfoHideCustomSongs);
+            s.CustomAvatarsEnable = GetBool("CustomAvatars", "Enable", s.CustomAvatarsEnable);
+            s.CustomAvatarsPath = Get("CustomAvatars", "Path", s.CustomAvatarsPath).Trim('"');
+            s.CustomAvatarPlayer = Get("CustomAvatars", "Player", s.CustomAvatarPlayer);
+            s.CustomAvatarSecond = Get("CustomAvatars", "Second", s.CustomAvatarSecond);
+            s.CustomAvatarThird = Get("CustomAvatars", "Third", s.CustomAvatarThird);
+
+            if (invalid.Count > 0)
+            {
+                try { IniEditor.ReplaceLines(path, invalid); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    s.Warnings.Add($"The invalid lines could not be replaced in '{path}': {e.Message}");
+                }
             }
-            s.SpectatorThirdPersonKeyboardMouseControl = GetB("Spectator", "ThirdPersonKeyboardMouseControl", s.SpectatorThirdPersonKeyboardMouseControl);
-            s.SpectatorCinematicGameplay = GetB("Spectator", "CinematicGameplay", s.SpectatorCinematicGameplay);
-            s.SpectatorCinematicCameraTypes = CinematicCameraDirector.ParseTypes(configuration["Spectator:CinematicCameraTypes"] ?? "");
-            s.SpectatorSongInfo = GetB("Spectator", "SongInfo", s.SpectatorSongInfo);
-            s.SpectatorCustomTitle = GetB("Spectator", "CustomTitle", s.SpectatorCustomTitle);
-            s.SpectatorShowVirtualScreen = GetB("Spectator", "ShowVirtualScreen", s.SpectatorShowVirtualScreen);
-            s.SpectatorWidth = Math.Clamp(GetI("Spectator", "Width", s.SpectatorWidth), 320, 7680);
-            s.SpectatorHeight = Math.Clamp(GetI("Spectator", "Height", s.SpectatorHeight), 240, 4320);
-            s.ShowStats = GetB("SongSelect", "ShowStats", s.ShowStats);
-            s.SongWheelColumns = Math.Clamp(GetI("SongSelect", "SongWheelColumns", s.SongWheelColumns), 4, 60);
-            s.SongWheelRadiusScale = Math.Clamp(GetF("SongSelect", "SongWheelRadiusScale", s.SongWheelRadiusScale), 0.5f, 2f);
-            s.SongWheelDistanceScale = Math.Clamp(GetF("SongSelect", "SongWheelDistanceScale", s.SongWheelDistanceScale), 0.5f, 2f / s.SongWheelRadiusScale);
-            s.SongWheelForwardOnly = GetB("SongSelect", "SongWheelForwardOnly", s.SongWheelForwardOnly);
-            s.SongWheelForwardArc = Math.Clamp(GetF("SongSelect", "SongWheelForwardArc", s.SongWheelForwardArc), 30f, 360f);
-            s.SongWheelRememberPosition = GetB("SongSelect", "SongWheelRememberPosition", s.SongWheelRememberPosition);
-            s.SongWheelPlayPreviewByTouching = GetB("SongSelect", "SongWheelPlayPreviewByTouching", s.SongWheelPlayPreviewByTouching);
-            s.SongWheelTouchSelectTimeMs = Math.Clamp(GetI("SongSelect", "SongWheelTouchSelectTimeMs", s.SongWheelTouchSelectTimeMs), 300, 5000);
-            s.LazySongWheel = GetB("Performance", "LazySongWheel", s.LazySongWheel);
-            s.BackgroundJacketDecoding = GetB("Performance", "BackgroundJacketDecoding", s.BackgroundJacketDecoding);
-            s.PlayerInfoOnlyPlayedCustomSongs = GetB("Performance", "PlayerInfoOnlyPlayedCustomSongs", s.PlayerInfoOnlyPlayedCustomSongs);
-            s.PlayerInfoHideCustomSongs = GetB("Performance", "PlayerInfoHideCustomSongs", s.PlayerInfoHideCustomSongs);
             return s;
         }
-
     }
 }

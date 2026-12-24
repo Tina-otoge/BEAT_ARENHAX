@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using BeatArenhax.CustomSongs;
 using HarmonyLib;
@@ -48,7 +49,7 @@ namespace BeatArenhax
                     throw new InvalidOperationException("Result difficulty color is invalid: " + color);
 
                 Vector2 linePosition = jacketRect.anchoredPosition
-                    + new Vector2(jacketRect.rect.width / 2f + CaptionWidth / 2f + CaptionGap, 0f);
+                    + new Vector2((jacketRect.rect.width / 2f) + (CaptionWidth / 2f) + CaptionGap, 0f);
                 TextMeshProUGUI difficultyText = FindOrCreateLabel(musicInfo, source, CaptionName,
                     linePosition + new Vector2(0f, DifficultyLineOffsetY), difficultyColor);
                 string content = difficulty + " " + level;
@@ -69,10 +70,7 @@ namespace BeatArenhax
                     folderText.gameObject.SetActive(true);
                 }
             }
-            catch (Exception e)
-            {
-                Plugin.L.LogWarning("Result difficulty caption: " + e.Message);
-            }
+            catch (Exception e) { ErrorLog.Once("Result difficulty caption", e); }
         }
 
         private static (string Difficulty, string Level, string Folder, string Color) BuildCaption(MusicInfo info, PlayerInfoManager player)
@@ -86,18 +84,16 @@ namespace BeatArenhax
             string color;
             if (song != null)
             {
-                var charts = CustomScorePatches.Charts(song);
+                IReadOnlyList<CustomSongChart> charts = CustomScorePatches.Charts(song);
                 if (charts.Count == 0) throw new InvalidOperationException("Custom song has no playable charts: " + song.Id);
-                int index = player.CurrentPlayType == PlayType.Drum
-                    ? CustomScorePatches.SelectedIndex(song)
-                    : Math.Min((int)player.CurrentDifficulty, charts.Count - 1);
+                int index = CustomScorePatches.CurrentIndex(song, player);
                 if (index < 0 || index >= charts.Count)
                     throw new InvalidOperationException("Selected custom chart is outside the available chart range.");
 
                 CustomSongChart chart = charts[index];
                 difficulty = string.IsNullOrWhiteSpace(chart.Label)
                     ? GetDifficultyName(player.CurrentPlayType, player.CurrentDifficulty)
-                    : chart.Label.Trim();
+                    : chart.GetDisplayLabel();
                 color = Colors.DifficultyColor(chart.Label)
                     ?? GetDifficultyColor(player.CurrentPlayType, player.CurrentDifficulty);
                 level = Plugin.Settings.DecimalNotation

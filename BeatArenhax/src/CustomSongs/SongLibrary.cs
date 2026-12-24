@@ -17,16 +17,26 @@ namespace BeatArenhax.CustomSongs
 
         public string GetDecimalLevelText() => (DLevel / 10).ToString("0.00", CultureInfo.InvariantCulture);
 
+        /// <summary>The label from set.def, with the usual abbreviations written out.</summary>
+        public string GetDisplayLabel() => (Label ?? "").Trim().ToUpperInvariant() switch
+        {
+            "BSC" or "BAS" => "BASIC",
+            "ADV" => "ADVANCED",
+            "EXT" => "EXTREME",
+            "MAS" or "MST" or "MSTR" => "MASTER",
+            _ => (Label ?? "").Trim(),
+        };
+
         public string GetDifficultyTag(bool advanced)
         {
             foreach (string token in (Label ?? "").ToUpperInvariant().Split([' ', '_', '-', '.', '(', ')', '[', ']']))
             {
                 string tag = token switch
                 {
-                    "BSC" or "BASIC" or "BEGINNER" => "BSC",
+                    "BSC" or "BAS" or "BASIC" or "BEGINNER" => "BSC",
                     "ADV" or "ADVANCED" => "ADV",
                     "EXT" or "EXTREME" => "EXT",
-                    "MAS" or "MASTER" => "MAS",
+                    "MAS" or "MST" or "MSTR" or "MASTER" => "MAS",
                     "INS" or "INSANE" => "INS",
                     _ => null,
                 };
@@ -34,16 +44,6 @@ namespace BeatArenhax.CustomSongs
             }
             return advanced ? "ADV" : "BSC";
         }
-    }
-
-    public sealed class ConvertedSong
-    {
-        public ConvertedChart Casual;
-        public ConvertedChart Advanced;
-        public string ParamJson;
-        public Dictionary<int, int> WavToNote;
-
-        public ConvertedChart Get(int difficulty) => difficulty == 0 ? Casual : Advanced;
     }
 
     public sealed class ConvertedCustomChart
@@ -79,37 +79,7 @@ namespace BeatArenhax.CustomSongs
         public string PreImagePath;
 
         private readonly object _lock = new();
-        private ConvertedSong _converted;
-        private DtxChart _casualDtx, _advancedDtx;
         private readonly Dictionary<(int SetIndex, bool Casual), ConvertedCustomChart> _convertedCharts = [];
-
-        private DtxChart LoadDtxNoLock(bool advanced) => advanced
-            ? (_advancedDtx ??= DtxChart.Load(AdvancedChart.Path))
-            : (_casualDtx ??= DtxChart.Load(CasualChart.Path));
-
-        public ConvertedSong GetConverted(Settings settings, Func<string, double> durationMs)
-        {
-            lock (_lock)
-            {
-                if (_converted != null) return _converted;
-                ChartConverter conv = new(settings, durationMs);
-                DtxChart adv = LoadDtxNoLock(true);
-                DtxChart casual = CasualChart.Path == AdvancedChart.Path ? adv : LoadDtxNoLock(false);
-                ConvertedChart a = conv.Prepare(adv, false);
-                ConvertedChart c = conv.Prepare(casual, true);
-                Dictionary<int, int> map = GameParamWriter.AssignNotes([a.Notes, c.Notes]);
-                ChartConverter.Finish(a, map);
-                ChartConverter.Finish(c, map);
-                _converted = new ConvertedSong
-                {
-                    Advanced = a,
-                    Casual = c,
-                    WavToNote = map,
-                    ParamJson = GameParamWriter.BuildJson(map, a.Notes),
-                };
-                return _converted;
-            }
-        }
 
         public ConvertedCustomChart GetConvertedChart(Settings settings, Func<string, double> durationMs, int visibleIndex)
         {
@@ -122,7 +92,7 @@ namespace BeatArenhax.CustomSongs
                     throw new ArgumentOutOfRangeException(nameof(visibleIndex), "No custom chart exists at this position.");
                 CustomSongChart definition = visible[visibleIndex];
                 bool casual = visibleIndex == 0;
-                var key = (definition.SetIndex, casual);
+                (int SetIndex, bool casual) key = (definition.SetIndex, casual);
                 if (_convertedCharts.TryGetValue(key, out ConvertedCustomChart cached)) return cached;
 
                 ChartConverter converter = new(settings, durationMs);
@@ -143,16 +113,20 @@ namespace BeatArenhax.CustomSongs
 
         public void ReleaseConverted()
         {
-            lock (_lock) { _converted = null; _casualDtx = null; _advancedDtx = null; _convertedCharts.Clear(); }
+            lock (_lock) _convertedCharts.Clear();
         }
     }
 
     public sealed class SongLibrary
     {
-        public const int MaxId = 7999;
-        public readonly List<CustomSong> Songs = [];
-        public readonly Dictionary<int, CustomSong> ById = [];
-        public readonly List<FolderInfo> Folders = [];
+        // Published together when a scan finishes, so readers on other threads never observe a half-built library.
+        // Treat the published collections as read-only; a rescan replaces them instead of mutating them.
+        private sealed record Snapshot(List<CustomSong> Songs, Dictionary<int, CustomSong> ById, List<FolderInfo> Folders);
+        private volatile Snapshot _snapshot = new([], [], []);
+
+        public List<CustomSong> Songs => _snapshot.Songs;
+        public Dictionary<int, CustomSong> ById => _snapshot.ById;
+        public List<FolderInfo> Folders => _snapshot.Folders;
         public readonly List<string> Warnings = [];
         private readonly Dictionary<string, FolderInfo> _folderNames = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FolderInfo> _foldersByName = new(StringComparer.OrdinalIgnoreCase);
@@ -166,12 +140,15 @@ namespace BeatArenhax.CustomSongs
 
         public void Scan(string root, Settings settings, string idFile)
         {
-            Songs.Clear(); ById.Clear();
             _folderNames.Clear();
-            Folders.Clear(); _foldersByName.Clear();
+            _foldersByName.Clear();
+            List<CustomSong> songs = [];
+            Dictionary<int, CustomSong> byId = [];
+            List<FolderInfo> folders = [];
             if (!Directory.Exists(root))
             {
                 Warnings.Add("Song folder does not exist: " + root);
+                _snapshot = new Snapshot(songs, byId, folders);
                 return;
             }
 
@@ -193,32 +170,40 @@ namespace BeatArenhax.CustomSongs
                     if (!ids.TryGetValue(key, out int id))
                     {
                         id = settings.FirstSongId;
-                        while (usedIds.Contains(id) && id <= MaxId) id++;
-                        if (id > MaxId) { Warnings.Add("Too many custom songs, skipping " + dir); continue; }
+                        while (usedIds.Contains(id) && id <= SongIds.MaxCustom) id++;
+                        if (id > SongIds.MaxCustom) { Warnings.Add("Too many custom songs, skipping " + dir); continue; }
                         ids[key] = id; _ = usedIds.Add(id); idsChanged = true;
                     }
                     song.Id = id;
-                    Songs.Add(song);
-                    ById[id] = song;
+                    songs.Add(song);
+                    byId[id] = song;
                     if (settings.DisplayFolderName || settings.DisplayFolderPicker)
-                        AddToFolder(GetFolder(root, song.Folder), song);
+                        AddToFolder(folders, GetFolder(root, song.Folder), song);
                 }
                 catch (Exception e)
                 {
                     Warnings.Add("Failed to read " + dir + ": " + e.Message);
                 }
             }
-            if (idsChanged) SaveIds(idFile, ids);
-            Folders.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            if (idsChanged)
+            {
+                try { SaveIds(idFile, ids); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Warnings.Add("Failed to save custom song IDs to " + idFile + ": " + e.Message);
+                }
+            }
+            folders.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            _snapshot = new Snapshot(songs, byId, folders);
         }
 
-        private void AddToFolder(FolderInfo source, CustomSong song)
+        private void AddToFolder(List<FolderInfo> folders, FolderInfo source, CustomSong song)
         {
             if (!_foldersByName.TryGetValue(source.Name, out FolderInfo folder))
             {
                 folder = source;
                 _foldersByName[folder.Name] = folder;
-                Folders.Add(folder);
+                folders.Add(folder);
             }
             else if (folder.PreImagePath == null && source.PreImagePath != null)
                 folder.PreImagePath = source.PreImagePath;
@@ -243,13 +228,13 @@ namespace BeatArenhax.CustomSongs
         private CustomSong LoadSongFolder(string root, string dir, Settings settings)
         {
             CustomSong song = new() { Folder = dir, RelativeFolder = Path.GetRelativePath(root, dir) };
-            string setDef = Directory.GetFiles(dir).FirstOrDefault(f => Path.GetFileName(f).Equals("set.def", StringComparison.OrdinalIgnoreCase));
+            string setDef = FindFile(dir, "set.def");
             string setTitle = null;
             if (setDef != null)
             {
                 Dictionary<int, string> labels = [];
                 Dictionary<int, string> files = [];
-                foreach (string raw in DtxChart.ReadText(setDef).Split('\n'))
+                foreach (string raw in DtxChart.ReadLines(setDef))
                 {
                     string line = raw.Trim();
                     string title = ReadSetDefValue(line, "TITLE");
@@ -302,92 +287,94 @@ namespace BeatArenhax.CustomSongs
             return song;
         }
 
+        // The folder a song is listed under: its nearest ancestor with a titled box.def, else the topmost folder below the root.
         private FolderInfo GetFolder(string root, string songFolder)
         {
+            const string prefix = "DTXFiles.";
             DirectoryInfo scanRoot = new(Path.GetFullPath(root));
             DirectoryInfo songDirectory = new(Path.GetFullPath(songFolder));
-            DirectoryInfo parent = songDirectory.Parent;
-            string cacheKey = songDirectory.FullName.Equals(scanRoot.FullName, StringComparison.OrdinalIgnoreCase)
-                ? songDirectory.FullName : parent?.FullName ?? songDirectory.FullName;
+            bool isRoot = SamePath(songDirectory, scanRoot);
+            string cacheKey = (isRoot ? songDirectory : songDirectory.Parent ?? songDirectory).FullName;
             if (_folderNames.TryGetValue(cacheKey, out FolderInfo cached)) return cached;
 
-            string name = null;
-            string boxImage = null;
-            DirectoryInfo namedGroup = null;
+            FolderInfo result = null;
             DirectoryInfo group = songDirectory;
-            if (songDirectory.FullName.Equals(scanRoot.FullName, StringComparison.OrdinalIgnoreCase))
-                group = scanRoot;
-            else
+            for (DirectoryInfo ancestor = isRoot ? null : songDirectory.Parent; ancestor != null; ancestor = ancestor.Parent)
             {
-                for (DirectoryInfo ancestor = parent; ancestor != null; ancestor = ancestor.Parent)
+                string title = ReadBoxValue(ancestor.FullName, "TITLE", out string box);
+                if (title != null)
                 {
-                    bool atRoot = ancestor.FullName.Equals(scanRoot.FullName, StringComparison.OrdinalIgnoreCase);
-                    if (name == null)
-                    {
-                        try
-                        {
-                            string box = Directory.GetFiles(ancestor.FullName)
-                                .FirstOrDefault(file => Path.GetFileName(file).Equals("box.def", StringComparison.OrdinalIgnoreCase));
-                            if (box != null)
-                            {
-                                string[] lines = DtxChart.ReadText(box).Split('\n');
-                                name = lines.Select(line => ReadSetDefValue(line.Trim(), "TITLE"))
-                                    .FirstOrDefault(title => !string.IsNullOrWhiteSpace(title));
-                                if (name != null)
-                                {
-                                    namedGroup = ancestor;
-                                    boxImage = lines.Select(line => ReadSetDefValue(line.Trim(), "PREIMAGE"))
-                                        .FirstOrDefault(image => !string.IsNullOrWhiteSpace(image));
-                                }
-                                if (name == null) Warnings.Add("No non-empty #TITLE in " + box + "; using the folder name.");
-                            }
-                        }
-                        catch (IOException e) { Warnings.Add("Reading folder metadata in " + ancestor.FullName + ": " + e.Message); }
-                        catch (UnauthorizedAccessException e) { Warnings.Add("Reading folder metadata in " + ancestor.FullName + ": " + e.Message); }
-                    }
-                    if (atRoot) break;
-                    group = ancestor;
+                    result = new FolderInfo { Name = title, Directory = ancestor.FullName };
+                    break;
                 }
-                if (scanRoot.Name.StartsWith("DTXFiles.", StringComparison.OrdinalIgnoreCase)) group = scanRoot;
+                if (box != null) Warnings.Add("No non-empty #TITLE in " + box + "; using the folder name.");
+                if (SamePath(ancestor, scanRoot)) break;
+                group = ancestor;
             }
-            name ??= group.Name.StartsWith("DTXFiles.", StringComparison.OrdinalIgnoreCase)
-                ? group.Name["DTXFiles.".Length..] : group.Name;
-            string directory = (namedGroup ?? group).FullName;
-            FolderInfo result = new() { Name = name, Directory = directory };
-            try
+            if (result == null)
             {
-                if (namedGroup == null)
-                {
-                    string box = Directory.GetFiles(directory)
-                        .FirstOrDefault(file => Path.GetFileName(file).Equals("box.def", StringComparison.OrdinalIgnoreCase));
-                    if (box != null) boxImage = DtxChart.ReadText(box).Split('\n')
-                        .Select(line => ReadSetDefValue(line.Trim(), "PREIMAGE"))
-                        .FirstOrDefault(image => !string.IsNullOrWhiteSpace(image));
-                }
-                string image = !string.IsNullOrWhiteSpace(boxImage)
-                    ? Path.GetFullPath(Path.Combine(directory, boxImage.Trim('"').Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)))
-                    : null;
-                if (image != null && File.Exists(image)) result.PreImagePath = image;
-                else
-                {
-                    if (image != null) Warnings.Add("Folder image does not exist: " + image + "; trying pre.png.");
-                    result.PreImagePath = Directory.GetFiles(directory)
-                        .FirstOrDefault(file => Path.GetFileName(file).Equals("pre.png", StringComparison.OrdinalIgnoreCase));
-                }
+                if (scanRoot.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) group = scanRoot;
+                string name = group.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? group.Name[prefix.Length..] : group.Name;
+                result = new FolderInfo { Name = name, Directory = group.FullName };
             }
-            catch (IOException e) { Warnings.Add("Reading folder image in " + directory + ": " + e.Message); }
-            catch (UnauthorizedAccessException e) { Warnings.Add("Reading folder image in " + directory + ": " + e.Message); }
+            result.PreImagePath = FindFolderImage(result.Directory);
             _folderNames[cacheKey] = result;
             return result;
         }
 
+        private static bool SamePath(DirectoryInfo a, DirectoryInfo b) => a.FullName.Equals(b.FullName, StringComparison.OrdinalIgnoreCase);
+
+        private string FindFolderImage(string directory)
+        {
+            string image = ReadBoxValue(directory, "PREIMAGE", out _);
+            if (image != null)
+            {
+                string path = Path.GetFullPath(Path.Combine(directory, image.Trim('"')
+                    .Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
+                if (File.Exists(path)) return path;
+                Warnings.Add("Folder image does not exist: " + path + "; trying pre.png.");
+            }
+            return FindFile(directory, "pre.png");
+        }
+
+        // First non-empty value of a box.def key, or null. Also returns the box.def itself, or null when there is none.
+        private string ReadBoxValue(string directory, string key, out string box)
+        {
+            box = FindFile(directory, "box.def");
+            if (box == null) return null;
+            try
+            {
+                return DtxChart.ReadLines(box).Select(line => ReadSetDefValue(line.Trim(), key))
+                    .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Warnings.Add("Reading " + box + ": " + e.Message);
+                box = null;
+                return null;
+            }
+        }
+
+        private string FindFile(string directory, string name)
+        {
+            try
+            {
+                return Directory.GetFiles(directory).FirstOrDefault(file => Path.GetFileName(file).Equals(name, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Warnings.Add("Reading " + directory + ": " + e.Message);
+                return null;
+            }
+        }
+
+        // The charts are already sorted from easiest to hardest.
         private static CustomSongChart Pick(List<CustomSongChart> charts, ChartDifficultyCut cut, bool advanced)
         {
-            List<CustomSongChart> ordered = [.. charts.OrderBy(chart => chart.DLevel).ThenBy(chart => chart.SetIndex)];
             int chartIndex = cut == ChartDifficultyCut.Easiest
-                ? (advanced ? Math.Min(1, ordered.Count - 1) : 0)
-                : (advanced ? ordered.Count - 1 : Math.Max(0, ordered.Count - 2));
-            return ordered[chartIndex];
+                ? (advanced ? Math.Min(1, charts.Count - 1) : 0)
+                : (advanced ? charts.Count - 1 : Math.Max(0, charts.Count - 2));
+            return charts[chartIndex];
         }
 
         private static Dictionary<string, int> LoadIds(string file)
@@ -410,7 +397,7 @@ namespace BeatArenhax.CustomSongs
             _ = sb.AppendLine("; music id <TAB> song folder (relative to the song path). Keeps scores attached to the right song.");
             foreach (KeyValuePair<string, int> entry in ids.OrderBy(item => item.Value))
                 _ = sb.Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append('\t').AppendLine(entry.Key);
-            File.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
+            AtomicFile.WriteAllText(file, sb.ToString(), new UTF8Encoding(false));
         }
     }
 }

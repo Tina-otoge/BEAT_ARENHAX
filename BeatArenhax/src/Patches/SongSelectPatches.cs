@@ -10,8 +10,20 @@ namespace BeatArenhax
 {
     internal static class SongSelectPatches
     {
+        private const float VanillaWheelRadius = 0.7f;
+        private const float VanillaLeaveDistance = 0.4f;
+
         private static readonly Dictionary<int, Sprite> Sprites = [];
         private static readonly HashSet<int> FailedSprites = [];
+        private static readonly string[] HorizontalArrowNames = ["Image_Left", "Image_Left2", "Image_Right", "Image_Right2"];
+
+        // RoundMenu is also used by the replay lists on the same screen; only the song wheel is changed.
+        private static bool _buildingSongWheel;
+        private static IntPtr _songWheel;
+
+        // Song wheel position kept across wheel openings and scene loads (not saved to disk).
+        private static int _savedRow = -1;
+        private static float[] _savedAngles;
 
         internal static void Apply(Harmony h)
         {
@@ -26,10 +38,6 @@ namespace BeatArenhax
             Patches.Patch(h, typeof(SongSelectPatches), typeof(RoundMenu), "ResetVerticalScrolling", null, nameof(ResetVerticalScrolling_Post));
             Patches.Patch(h, typeof(SongSelectPatches), typeof(RoundMenu), "CheckCenterDistance", nameof(CheckCenterDistance_Pre));
         }
-
-        // RoundMenu is also used by the replay lists on the same screen; only the song wheel is changed.
-        private static bool _buildingSongWheel;
-        private static IntPtr _songWheel;
 
         private static void ReadyMusicPlateList_Pre() => _buildingSongWheel = true;
         private static void ReadyMusicPlateList_Finalizer() => _buildingSongWheel = false;
@@ -52,8 +60,6 @@ namespace BeatArenhax
             // Rows spread out by the same factor so the wheel keeps its proportions.
             panelHeight *= scale;
         }
-
-        private static readonly string[] HorizontalArrowNames = ["Image_Left", "Image_Left2", "Image_Right", "Image_Right2"];
 
         // Each plate carries a thumbstick hint with 4 arrows; rows can't scroll left/right on a forward-only wheel.
         private static void SetObjectList_Post(RoundMenu __instance, Il2CppSystem.Collections.Generic.List<GameObject> objects)
@@ -154,10 +160,6 @@ namespace BeatArenhax
             catch (Exception e) { Plugin.L.LogWarning("Song wheel row lock failed: " + e.Message); }
         }
 
-        // Song wheel position kept across wheel openings and scene loads (not saved to disk).
-        private static int _savedRow = -1;
-        private static float[] _savedAngles;
-
         private static void SavePosition(RoundMenu menu)
         {
             try
@@ -169,7 +171,7 @@ namespace BeatArenhax
                 if (_savedAngles == null || _savedAngles.Length != angles.Count) _savedAngles = new float[angles.Count];
                 for (int i = 0; i < _savedAngles.Length; i++) _savedAngles[i] = angles[i];
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Saving the song wheel position", e); }
         }
 
         // ResetVerticalScrolling runs every time the wheel opens: rows 0-2 shown at y = 0, -h, -2h, the other rows
@@ -212,9 +214,6 @@ namespace BeatArenhax
             catch (Exception e) { Plugin.L.LogWarning("Restoring the song wheel position failed: " + e.Message); }
         }
 
-        private const float VanillaWheelRadius = 0.7f;
-        private const float VanillaLeaveDistance = 0.4f;
-
         // Songs are picked by touching their plate, and the wheel closes once the head moves more than 0.4 m
         // (horizontally) from where it was opened. Keep the vanilla margin between that limit and the plates,
         // so they stay reachable when the wheel is bigger.
@@ -247,7 +246,7 @@ namespace BeatArenhax
             {
                 if (Patches.SongById(__instance.Id) != null) __result = AudioPatches.PreviewCue(__instance.Id);
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Custom preview cue name", e); }
         }
 
         // MusicInfoPlate.PlayPreview calls StopPreview right before starting the preview of the touched song,
@@ -266,7 +265,7 @@ namespace BeatArenhax
                 Sprite sprite = LoadSprite(song, __instance.m_artwork);
                 if (sprite != null) __instance.m_artwork = sprite;
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Song wheel plate artwork", e); }
         }
 
         private static void InfoPlateArtwork_Post(ref Sprite __result)
@@ -278,7 +277,7 @@ namespace BeatArenhax
                 Sprite sprite = LoadSprite(song, __result);
                 if (sprite != null) __result = sprite;
             }
-            catch { }
+            catch (Exception e) { ErrorLog.Once("Info plate artwork", e); }
         }
 
         internal static Sprite LoadSprite(CustomSong song, Sprite template)
@@ -294,8 +293,7 @@ namespace BeatArenhax
                 float pixelsPerUnit = template != null
                     ? template.pixelsPerUnit * texture.width / Math.Max(1f, template.rect.width)
                     : 100f;
-                Sprite sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
-                    new Vector2(0.5f, 0.5f), pixelsPerUnit);
+                Sprite sprite = UnityUi.SpriteFor(texture, pixelsPerUnit);
                 sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
                 Sprites[song.Id] = sprite;
                 return sprite;
@@ -311,20 +309,7 @@ namespace BeatArenhax
         private static Texture2D CreateTexture(CustomSong song)
         {
             JacketPreloader.Pixels pixels = Plugin.Settings.BackgroundJacketDecoding ? JacketPreloader.Take(song) : null;
-            if (pixels != null)
-            {
-                Texture2D raw = new(pixels.Width, pixels.Height, TextureFormat.RGBA32, false);
-                unsafe
-                {
-                    fixed (byte* p = pixels.Rgba) raw.LoadRawTextureData((IntPtr)p, pixels.Rgba.Length);
-                }
-                raw.Apply(false, true);
-                return raw;
-            }
-            Texture2D texture = new(2, 2, TextureFormat.RGBA32, false);
-            if (ImageConversion.LoadImage(texture, File.ReadAllBytes(song.PreImagePath), true)) return texture;
-            UnityEngine.Object.Destroy(texture);
-            return null;
+            return ImageLoader.CreateTexture(pixels == null ? File.ReadAllBytes(song.PreImagePath) : null, pixels);
         }
     }
 }

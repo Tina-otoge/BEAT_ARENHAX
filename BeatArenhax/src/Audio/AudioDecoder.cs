@@ -16,7 +16,10 @@ namespace BeatArenhax.Audio
 
     public static class AudioDecoder
     {
-        private sealed class VorbisSampleProvider : ISampleProvider, IDisposable
+        /// <summary>The first output buffer holds at most this much audio and grows as needed, so a bad length header cannot force a huge allocation.</summary>
+        private const double InitialBufferSeconds = 60;
+
+        private sealed class VorbisSampleProvider : ISeekableSampleProvider
         {
             private readonly VorbisReader _r;
             public VorbisSampleProvider(string path)
@@ -36,7 +39,7 @@ namespace BeatArenhax.Audio
             public void Dispose() => _r.Dispose();
         }
 
-        private sealed class Mp3SampleProvider : ISampleProvider, IDisposable
+        private sealed class Mp3SampleProvider : ISeekableSampleProvider
         {
             private readonly NLayer.MpegFile _f;
             public Mp3SampleProvider(string path)
@@ -88,10 +91,10 @@ namespace BeatArenhax.Audio
                     AdpcmSampleProvider adpcm = new(w);
                     return (adpcm, adpcm, adpcm.TotalTime);
                 }
-                if (w.WaveFormat.Encoding is not WaveFormatEncoding.Pcm and not WaveFormatEncoding.IeeeFloat
-                    and not WaveFormatEncoding.Extensible)
-                    throw new NotSupportedException("Unsupported wave encoding " + w.WaveFormat.Encoding);
-                return (w.ToSampleProvider(), w, w.TotalTime);
+                ISampleProvider samples = w.WaveFormat.Encoding is WaveFormatEncoding.Pcm or WaveFormatEncoding.IeeeFloat or WaveFormatEncoding.Extensible
+                    ? w.ToSampleProvider()
+                    : throw new NotSupportedException("Unsupported wave encoding " + w.WaveFormat.Encoding);
+                return (samples, w, w.TotalTime);
             }
             catch
             {
@@ -100,17 +103,22 @@ namespace BeatArenhax.Audio
             }
         }
 
-        public static double GetDurationMs(string path)
+        /// <summary>Reads the length of the audio file; <paramref name="error"/> says why it could not be opened.</summary>
+        internal static bool TryGetDurationMs(string path, out double milliseconds, out Exception error)
         {
             try
             {
-                (ISampleProvider provider, IDisposable owner, TimeSpan total) = Open(path);
+                (_, IDisposable owner, TimeSpan total) = Open(path);
                 owner.Dispose();
-                return total.TotalMilliseconds;
+                milliseconds = total.TotalMilliseconds;
+                error = null;
+                return true;
             }
-            catch
+            catch (Exception e)
             {
-                return 0;
+                milliseconds = 0;
+                error = e;
+                return false;
             }
         }
 
@@ -121,10 +129,7 @@ namespace BeatArenhax.Audio
             {
                 if (startSeconds > 0)
                 {
-                    if (owner is VorbisSampleProvider v) v.Seek(TimeSpan.FromSeconds(startSeconds));
-                    else if (owner is Mp3SampleProvider mp) mp.Seek(TimeSpan.FromSeconds(startSeconds));
-                    else if (owner is XaSampleProvider xa) xa.Seek(TimeSpan.FromSeconds(startSeconds));
-                    else if (owner is AdpcmSampleProvider adpcm) adpcm.Seek(TimeSpan.FromSeconds(startSeconds));
+                    if (owner is ISeekableSampleProvider seekable) seekable.Seek(TimeSpan.FromSeconds(startSeconds));
                     else if (owner is WaveStream ws) ws.CurrentTime = TimeSpan.FromSeconds(Math.Min(startSeconds, ws.TotalTime.TotalSeconds));
                 }
                 ISampleProvider p = source;
@@ -133,7 +138,8 @@ namespace BeatArenhax.Audio
                 if (p.WaveFormat.SampleRate != targetRate) p = new WdlResamplingSampleProvider(p, targetRate);
 
                 long maxFrames = maxSeconds >= double.MaxValue / 2 ? long.MaxValue : (long)(maxSeconds * targetRate);
-                int estimate = (int)Math.Min(int.MaxValue / 4, Math.Max(4096, (total.TotalSeconds - startSeconds + 0.5) * targetRate * 2));
+                double estimateSeconds = Math.Min(InitialBufferSeconds, total.TotalSeconds - startSeconds + 0.5);
+                int estimate = (int)Math.Max(4096, estimateSeconds * targetRate * 2);
                 if (maxFrames != long.MaxValue) estimate = (int)Math.Min(estimate, (maxFrames * 2) + 4096);
                 float[] data = new float[estimate];
                 int filled = 0;

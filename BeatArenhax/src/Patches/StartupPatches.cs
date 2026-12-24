@@ -20,28 +20,22 @@ namespace BeatArenhax
             Patches.Patch(h, typeof(StartupPatches), typeof(Bvr.StartUp), "Start", nameof(StartUpStart_Pre));
             Patches.Patch(h, typeof(StartupPatches), typeof(Bvr.Title), "VrWarning", nameof(VrWarning_Pre));
 
-            try
-            {
-                Type iterator = typeof(Bvr.Player).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
-                    .FirstOrDefault(type => type.Name.Contains("PostGameTime"));
-                MethodInfo moveNext = (iterator == null ? null : AccessTools.Method(iterator, "MoveNext")) ?? throw new MissingMethodException("Bvr.Player", "PostGameTime.MoveNext");
-                _ = h.Patch(moveNext, new HarmonyMethod(typeof(StartupPatches), nameof(PostGameTime_MoveNext_Pre)));
-            }
-            catch (Exception e) { Plugin.L.LogError("Patch PostGameTime failed: " + e.Message); }
+            PatchPlayerCoroutine(h, "PostGameTime", nameof(PostGameTime_MoveNext_Pre));
+            PatchPlayerCoroutine(h, "PreGameTime", nameof(PreGameTime_MoveNext_Pre));
+        }
 
-            try
-            {
-                Type iterator = typeof(Bvr.Player).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
-                    .FirstOrDefault(type => type.Name.Contains("PreGameTime"));
-                MethodInfo moveNext = (iterator == null ? null : AccessTools.Method(iterator, "MoveNext")) ?? throw new MissingMethodException("Bvr.Player", "PreGameTime.MoveNext");
-                _ = h.Patch(moveNext, new HarmonyMethod(typeof(StartupPatches), nameof(PreGameTime_MoveNext_Pre)));
-            }
-            catch (Exception e) { Plugin.L.LogError("Patch PreGameTime failed: " + e.Message); }
+        // Coroutine bodies are in the MoveNext method of a compiler-generated nested type.
+        private static void PatchPlayerCoroutine(Harmony h, string name, string prefix)
+        {
+            Type iterator = typeof(Bvr.Player).GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
+                .FirstOrDefault(type => type.Name.Contains(name));
+            if (iterator == null) Plugin.L.LogError($"Patch Bvr.Player.{name} failed: coroutine not found");
+            else Patches.Patch(h, typeof(StartupPatches), iterator, "MoveNext", prefix);
         }
 
         private static unsafe void PreGameTime_MoveNext_Pre(object __instance)
         {
-            if (!(Plugin.Settings.SkipPreGameGesture || Patches.DebugAutoplayActive)) return;
+            if (!(Plugin.Settings.SkipPreGameGesture || DebugCommands.AutoplayActive)) return;
             if (__instance is not Il2CppInterop.Runtime.InteropTypes.Il2CppObjectBase o) return;
             byte* p = (byte*)o.Pointer;
             if (*(int*)(p + 0x10) != 1) return;

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using BeatArenhax.CustomSongs;
-using BeatArenhax.DTX;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -26,11 +25,9 @@ namespace BeatArenhax
             Patches.Patch(h, typeof(CustomDifficultyPatches), typeof(MusicInfoPlate), "OnDestroy", null, nameof(Destroy_Post));
         }
 
-        private static CustomSong ActiveSong(MusicInfoPlate plate)
-        {
-            if (plate.m_currentMode != 0 || plate.playerInfo == null || plate.playerInfo.CurrentPlayType != PlayType.Drum) return null;
-            return Patches.SongById(plate.playerInfo.CurrentMusicID);
-        }
+        private static CustomSong ActiveSong(MusicInfoPlate plate) => plate.m_currentMode != 0 || plate.playerInfo == null || plate.playerInfo.CurrentPlayType != PlayType.Drum
+                ? null
+                : Patches.SongById(plate.playerInfo.CurrentMusicID);
 
         private static void Refresh_Post(MusicInfoPlate __instance)
         {
@@ -50,30 +47,46 @@ namespace BeatArenhax
 
         private static bool Select_Pre(MusicInfoPlate __instance, int slot)
         {
-            CustomSong song = ActiveSong(__instance);
-            if (song == null) return true;
-            int selected = _extraSelection >= 0 ? _extraSelection : slot;
-            if (__instance.m_difficultySelect)
+            try
             {
-                if (selected < 0 || selected >= CustomScorePatches.Charts(song).Count) return false;
-                CustomScorePatches.Select(song, selected);
-                Plugin.L.LogInfo($"Selected custom chart: {song.Title}, L{CustomScorePatches.Charts(song)[selected].SetIndex}");
+                CustomSong song = ActiveSong(__instance);
+                if (song == null) return true;
+                int selected = _extraSelection >= 0 ? _extraSelection : slot;
+                if (__instance.m_difficultySelect)
+                {
+                    if (selected < 0 || selected >= CustomScorePatches.Charts(song).Count) return false;
+                    CustomScorePatches.Select(song, selected);
+                    Plugin.L.LogInfo($"Selected custom chart: {song.Title}, L{CustomScorePatches.Charts(song)[selected].SetIndex}");
+                }
+                __instance.playerInfo.CurrentDifficulty = CustomScorePatches.SelectedIndex(song) == 0 ? Difficulty.Basic : Difficulty.Advanced;
+                return false;
             }
-            __instance.playerInfo.CurrentDifficulty = CustomScorePatches.SelectedIndex(song) == 0 ? Difficulty.Basic : Difficulty.Advanced;
-            return false;
+            catch (Exception e)
+            {
+                ErrorLog.Once("Selecting custom difficulty", e);
+                return true;
+            }
         }
 
         private static bool Selected_Pre(MusicInfoPlate.DifficultyPlate __instance)
         {
-            foreach (Panel panel in Panels.Values)
-                if (panel.Controls(__instance)) return false;
+            try
+            {
+                foreach (Panel panel in Panels.Values)
+                    if (panel.Controls(__instance)) return false;
+            }
+            catch (Exception e) { ErrorLog.Once("Custom difficulty plate selection", e); }
             return true;
         }
 
         private static bool TextReload_Pre(Bvr.TamamoText __instance)
         {
-            foreach (Panel panel in Panels.Values)
-                if (panel.Controls(__instance)) return false;
+            try
+            {
+                foreach (Panel panel in Panels.Values)
+                    if (panel.Controls(__instance)) return false;
+            }
+            catch (Exception e) { ErrorLog.Once("Custom difficulty label reload", e); }
             return true;
         }
 
@@ -258,7 +271,7 @@ namespace BeatArenhax
                         _resized[i].sizeDelta = _sizes[i];
                         _resized[i].anchoredPosition = _positions[i];
                     }
-                    foreach (var child in _content)
+                    foreach ((RectTransform Rect, Vector2 Position, float Anchor) child in _content)
                         if (child.Rect != null) child.Rect.anchoredPosition = child.Position;
                     _play.anchoredPosition = _playPosition;
                     _group.anchoredPosition = _groupPosition;
@@ -299,7 +312,7 @@ namespace BeatArenhax
                 _resized[1].sizeDelta = _sizes[1] + new Vector2(0, 110);
                 _resized[1].anchoredPosition = _positions[1] + new Vector2(0, -55);
                 // Keep every original child in world position while the parent grows downward.
-                foreach (var child in _content)
+                foreach ((RectTransform Rect, Vector2 Position, float Anchor) child in _content)
                     if (child.Rect != null) child.Rect.anchoredPosition = child.Position + new Vector2(0, 110f * (1f - child.Anchor));
                 _resized[2].anchoredPosition = _positions[2] + new Vector2(0, -110);
                 _play.anchoredPosition = _playPosition + new Vector2(0, -110);
@@ -314,9 +327,9 @@ namespace BeatArenhax
                     _buttons[i].localScale = Vector3.one;
                     _frames[i].transform.localScale = Vector3.one;
                     _frames[i].color = new Color(1f, 1f, 1f, i == selected && available ? 1f : 0f);
-                    _labels[i].SetText(available ? charts[i].Label : "-");
+                    _labels[i].SetText(available ? charts[i].GetDisplayLabel() : "-");
                     _labels[i].color = _originalColors[i % 2];
-                    string color = available ? CustomChartSelection.RecognizedColor(charts[i].Label) : null;
+                    string color = available ? Colors.DifficultyColor(charts[i].Label) : null;
                     if (color != null && ColorUtility.TryParseHtmlString(color, out Color parsed))
                     {
                         _labels[i].color = parsed;

@@ -22,18 +22,7 @@ namespace BeatArenhax
             {
                 Patches.Patch(h, typeof(GrabWithoutWaitPatches), typeof(ButtonCollider), "Update",
                     nameof(ButtonUpdate_Pre), finalizer: nameof(ButtonUpdate_Finalizer));
-                try
-                {
-                    // StartVibration also has a GuitarHand overload; only button haptics use Hand.
-                    var target = AccessTools.Method(typeof(BInput), nameof(BInput.StartVibration),
-                        [typeof(BInput.Hand), typeof(BInput.Vibration), typeof(float)])
-                        ?? throw new MissingMethodException(nameof(BInput), nameof(BInput.StartVibration));
-                    _ = h.Patch(target, prefix: new HarmonyMethod(typeof(GrabWithoutWaitPatches), nameof(StartVibration_Pre)));
-                }
-                catch (Exception e)
-                {
-                    Plugin.L.LogError("Patch BInput.StartVibration(Hand) failed: " + e.Message);
-                }
+                Patches.PatchHandVibration(h, typeof(GrabWithoutWaitPatches), nameof(StartVibration_Pre));
             }
         }
 

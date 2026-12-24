@@ -64,7 +64,8 @@ namespace BeatArenhax.CustomSongs
                 if (note < 0) continue;
                 _ = json.Append(first ? "\n" : ",\n");
                 first = false;
-                _ = json.Append("{\"index\":").Append(index).Append(", \"sound\":").Append(note).Append("}");
+                _ = json.Append("{\"index\":").Append(index.ToString(CultureInfo.InvariantCulture))
+                    .Append(", \"sound\":").Append(note.ToString(CultureInfo.InvariantCulture)).Append('}');
             }
             _ = json.Append("\n]}");
             return json.ToString();

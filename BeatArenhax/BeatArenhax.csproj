@@ -9,6 +9,9 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>embedded</DebugType>
+    <!-- Reports .editorconfig style violations as build warnings. -->
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <NoWarn>$(NoWarn);EnableGenerateDocumentationFile</NoWarn>
     <GameDir Condition="'$(GameDir)' == ''">$(MSBuildThisFileDirectory)..\..</GameDir>
     <DeployGameDir Condition="'$(DeployGameDir)' == ''"></DeployGameDir>
     <!-- Version shown in game; taken from the BEAT_ARENHAX_VERSION environment variable at build
@@ -31,6 +34,10 @@
     <Reference Include="$(GameDir)\BepInEx\core\0Harmony.dll" Private="false" />
     <Reference Include="$(GameDir)\BepInEx\interop\*.dll" Private="false" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Built together with the plugin, but not referenced by it. -->
+    <ProjectReference Include="..\BeatArenhax.Preloader\BeatArenhax.Preloader.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
   <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
     <PropertyGroup>
       <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
@@ -52,5 +59,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(DeployFiles)"
       DestinationFolder="$(DeployGameDir)\BepInEx\plugins\BeatArenhax" />
+    <Copy SourceFiles="..\BeatArenhax.Preloader\$(OutDir)BeatArenhax.Preloader.dll"
+      DestinationFolder="$(DeployGameDir)\BepInEx\patchers\BeatArenhax" />
   </Target>
 </Project>
